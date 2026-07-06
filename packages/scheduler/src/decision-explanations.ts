@@ -46,7 +46,7 @@ const stepTitles: Record<DecisionLog["step"], string> = {
 
 const stepQuestions: Record<DecisionLog["step"], string> = {
   scope: "这个项目是否需要纳入本年度检查计划？",
-  frequency: "本年度需要安排几次现场和非现场检查？",
+  frequency: "本年度需要安排几次检查任务？",
   assignee: "这项检查由谁负责更合适？",
   time: "检查应安排在什么时间窗口？",
   validation: "这个项目当前能否进入正式发布？",
@@ -58,6 +58,7 @@ const factLabels: Record<string, string> = {
   exposureInit: "初始敞口",
   isSettledThisYear: "当年结清",
   isNewWithin1y: "当年新增短期限",
+  isOverdue: "是否逾期",
   riskGrade: "风险分类",
   customerType: "客户类型",
   industry: "行业",
@@ -134,7 +135,7 @@ const formatFrequency = (value: FrequencyValue | undefined): string => {
   if (!value) return "未安排";
   if (value.special === "manual_warning_plan") return "按预警处理方案人工确定";
   if (value.special === "not_mandatory") return "原则上不强制";
-  if (value.special === "asset_department_decides") return "由资产管理部明确";
+  if (value.special === "asset_department_decides") return "由用户自行配置";
   if (!value.count) return "不安排";
   return value.period === "two_years" ? `每两年 ${value.count} 次` : `每年 ${value.count} 次`;
 };
@@ -210,7 +211,7 @@ const answerFor = (log: DecisionLog, project: Project, task: Task | undefined) =
 const systemActionFor = (log: DecisionLog, task: Task | undefined) => {
   if (log.step === "scope") return log.result === "excluded" ? "系统不再为该项目生成检查任务。" : "系统继续计算检查频次。";
   if (log.step === "frequency") return log.result === "block" ? "系统阻断正式发布，并记录待补全口径。" : "系统按该频次生成后续任务。";
-  if (log.step === "assignee") return "系统为后续现场和非现场任务写入建议负责人。";
+  if (log.step === "assignee") return "系统为后续检查任务写入建议负责人。";
   if (log.step === "time") return task?.scheduledDate ? "系统写入计划开始和结束日期。" : "系统生成待人工处理的占位任务。";
   if (log.step === "validation") return log.result === "pass" ? "系统允许进入后续发布审计。" : "系统将问题带入发布前审计。";
   return "系统追加人工调整记录，不覆盖原始决策。";

@@ -22,7 +22,7 @@ const maintainerIdFor = (project: Project, people: Person[]) => {
 };
 
 const stockCountAffectsFrequency = (project: Project) =>
-  (project.partyType === "group" || project.partyType === "guarantor") &&
+  project.partyType === "group" &&
   project.exposureBalance > 0 &&
   !project.isSettledThisYear &&
   !project.isNewWithin1y &&
@@ -31,7 +31,7 @@ const stockCountAffectsFrequency = (project: Project) =>
   project.customerType !== "internal" &&
   project.customerType !== "collab_a" &&
   project.industry !== "energy" &&
-  !project.hospitalType &&
+  project.industry !== "healthcare" &&
   project.bizType !== "factoring";
 
 const projectIssues = (projects: Project[], people: Person[]) => {
@@ -48,18 +48,6 @@ const projectIssues = (projects: Project[], people: Person[]) => {
         recordId: project.id,
         field: "memberCount",
         suggestedAction: "在项目维护页补齐集团旗下存量客户数"
-      });
-    }
-    if (project.partyType === "guarantor" && stockCountAffectsFrequency(project) && (project.relatedPartyStockCount === null || project.relatedPartyStockCount === undefined)) {
-      issues.push({
-        id: `project-${project.id}-related-party-stock`,
-        scope: "project",
-        severity: "block",
-        title: "担保人/母公司旗下存量客户数字段缺失",
-        message: `${project.id} ${project.name} 需要维护担保人、实控人或母公司旗下存量客户数，才能判断 R13/R14 频次。`,
-        recordId: project.id,
-        field: "relatedPartyStockCount",
-        suggestedAction: "在项目维护页补齐担保人/母公司旗下存量客户数"
       });
     }
     const maintainerId = maintainerIdFor(project, people);

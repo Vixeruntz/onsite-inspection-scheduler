@@ -33,14 +33,14 @@ type PlanningWorkspaceOptions = {
   now?: string;
 };
 
-const planningRuleGapIds = ["P1", "P2", "P3", "P4", "P5", "P6", "P7"] as const;
+const planningRuleGapIds = ["P5"] as const;
 const defaultNow = "2026-05-29T08:00:00.000Z";
 
 const countPeopleForPool = (people: Person[], poolMode: AssigneePoolMode) =>
   people.filter((person) => person.isActive && person.pool.includes(poolMode)).length;
 
 const stockCountAffectsFrequency = (project: Project) =>
-  (project.partyType === "group" || project.partyType === "guarantor") &&
+  project.partyType === "group" &&
   project.exposureBalance > 0 &&
   !project.isSettledThisYear &&
   !project.isNewWithin1y &&
@@ -49,7 +49,7 @@ const stockCountAffectsFrequency = (project: Project) =>
   project.customerType !== "internal" &&
   project.customerType !== "collab_a" &&
   project.industry !== "energy" &&
-  !project.hospitalType &&
+  project.industry !== "healthcare" &&
   project.bizType !== "factoring";
 
 const projectDataIssues = (projects: Project[]): DataQualityIssue[] => {
@@ -119,22 +119,6 @@ const projectDataIssues = (projects: Project[]): DataQualityIssue[] => {
       field: "memberCount",
       recordId: groupMemberCountMissing[0]?.id ?? null,
       suggestedAction: "在项目维护页补齐集团旗下存量客户数"
-    });
-  }
-
-  const relatedPartyMissing = projects.filter(
-    (project) => project.partyType === "guarantor" && stockCountAffectsFrequency(project) && (project.relatedPartyStockCount === null || project.relatedPartyStockCount === undefined)
-  );
-  if (relatedPartyMissing.length) {
-    issues.push({
-      id: "project-related-party-stock-missing",
-      scope: "project",
-      severity: "block",
-      title: "担保人/母公司旗下存量客户数缺失",
-      message: `${relatedPartyMissing.length} 个担保人、实控人或母公司检查对象缺少旗下存量客户数，无法判断 R13/R14 频次。`,
-      field: "relatedPartyStockCount",
-      recordId: relatedPartyMissing[0]?.id ?? null,
-      suggestedAction: "在项目维护页补齐担保人/母公司旗下存量客户数"
     });
   }
 

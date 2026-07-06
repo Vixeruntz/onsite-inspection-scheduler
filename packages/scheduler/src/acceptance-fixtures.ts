@@ -120,7 +120,7 @@ export const acceptanceProjectsRaw: Project[] = [
     onsiteMaintainerName: null,
     offsiteMaintainerName: null
   }),
-  project("T06", "外部较小两年一次", {
+  project("T06", "外部较小年度现场", {
     exposureBalance: 60_000_000,
     exposureInit: 60_000_000,
     lastOnsiteDate: "2024-06-01",
@@ -238,18 +238,18 @@ export const acceptanceProjectsRaw: Project[] = [
     onsiteMaintainerName: null,
     offsiteMaintainerName: null
   }),
-  project("T20", "担保人存量大于三项目", {
-    partyType: "guarantor",
+  project("T20", "集团小存量大敞口项目", {
+    partyType: "group",
     groupId: "G-LARGE",
     groupName: "大型集团",
-    relatedPartyStockCount: 4,
-    exposureBalance: 160_000_000,
+    memberCount: 2,
+    exposureBalance: 1_200_000_000,
     onsiteMaintainerId: null,
     offsiteMaintainerId: null,
     onsiteMaintainerName: null,
     offsiteMaintainerName: null,
     expectedOnsiteCount: 2,
-    expectedOffsiteCount: 1
+    expectedOffsiteCount: 0
   }),
   project("T21", "公立医院小额待补规则", {
     industry: "healthcare",
@@ -280,6 +280,16 @@ export const acceptanceProjectsRaw: Project[] = [
     manualFrequencyRequested: true,
     exposureBalance: 120_000_000,
     expectedOnsiteCount: 0,
+    expectedOffsiteCount: 0
+  }),
+  project("T25", "逾期项目", {
+    isOverdue: true,
+    exposureBalance: 180_000_000,
+    onsiteMaintainerId: null,
+    offsiteMaintainerId: null,
+    onsiteMaintainerName: null,
+    offsiteMaintainerName: null,
+    expectedOnsiteCount: 2,
     expectedOffsiteCount: 0
   })
 ];

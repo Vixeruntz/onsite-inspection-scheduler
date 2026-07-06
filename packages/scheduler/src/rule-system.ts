@@ -42,7 +42,7 @@ const ruleStepOf = (technicalRuleId: string): Exclude<DecisionStep, "override"> 
 const ruleIds = (ids: string[]) => ids.filter((id) => businessRuleByTechnicalId(id));
 
 const unique = (items: string[]) => [...new Set(items.filter(Boolean))];
-const dataGapRuleIds = new Set(["P5", "P6"]);
+const dataGapRuleIds = new Set(["P5"]);
 
 const tagIdsForRules = (ids: string[]) =>
   unique(ids.flatMap((id) => businessRuleByTechnicalId(id)?.tagRefs ?? []));
@@ -56,6 +56,7 @@ const flowSteps = (tagLibrary: TagDefinition[] = defaultTagLibrary): RuleFlowSte
   const scopeRules = ruleIds(["IN-1", "IN-2", "IN-3", "IN-5"]);
   const frequencyRules = ruleIds([
     "R1",
+    "R0",
     "R2",
     "R3",
     "R4",
@@ -65,16 +66,11 @@ const flowSteps = (tagLibrary: TagDefinition[] = defaultTagLibrary): RuleFlowSte
     "R8",
     "R9",
     "R13",
-    "R14",
     "R10",
     "R11",
     "R12",
-    "P1",
-    "P2",
-    "P3",
-    "P4",
+    "R15",
     "P5",
-    "P6",
     "P7"
   ]);
   const assigneeTags = tagLibrary
@@ -105,21 +101,21 @@ const flowSteps = (tagLibrary: TagDefinition[] = defaultTagLibrary): RuleFlowSte
       id: "frequency",
       order: 2,
       title: flowStepLabels.frequency,
-      businessQuestion: "入池项目应安排几次现场和非现场检查？",
+      businessQuestion: "入池项目应安排几次现场检查？",
       currentStateTitle: "当前状况",
-      currentState: "读取客户类型、风险分类、行业专项、集团口径、风险敞口、医院类型和预警状态。",
+      currentState: "读取客户类型、风险分类、是否逾期、行业专项、集团口径、风险敞口和预警状态。",
       judgmentBasisTitle: "判断依据",
       judgmentBasis: "第三章第十一至十四条规定检查方式、全面检查频次、专项口径、预警处理和资产部酌情增减权限。",
       decisionResultTitle: "判断结果",
-      decisionResult: "输出现场/非现场次数；制度未量化或数据字段缺失的事项生成待办，规则口径缺失会阻断正式发布。",
+      decisionResult: "输出现场检查次数；需部门确认或用户配置的事项生成待办，集团存量数据缺失才阻断正式发布。",
       relatedRuleIds: frequencyRules,
       relatedTagIds: unique([
         ...tagIdsForRules(frequencyRules),
         ...tagLibrary.filter((tag) => tag.code.startsWith("project.group.")).map((tag) => tag.id)
       ]),
       influences: influences("frequency", [
-        { target: "task", description: "决定每个项目生成多少个现场和非现场任务。" },
-        { target: "publish", description: "待补口径会进入发布闸门，未补齐前不能正式发布。" }
+        { target: "task", description: "决定每个项目生成多少个现场检查任务。" },
+        { target: "publish", description: "集团存量数据缺失会进入发布闸门，人工确认项进入发布前待办。" }
       ])
     },
     {
@@ -146,11 +142,11 @@ const flowSteps = (tagLibrary: TagDefinition[] = defaultTagLibrary): RuleFlowSte
       title: flowStepLabels.time,
       businessQuestion: "检查任务应安排在什么时间窗口？",
       currentStateTitle: "当前状况",
-      currentState: "读取检查次数、上下半年要求、项目中期时间、人员已有负荷和节假日完整工作周。",
+      currentState: "读取检查次数、上下半年要求、人员已有负荷和节假日完整工作周。",
       judgmentBasisTitle: "判断依据",
-      judgmentBasis: "第三章第八条按自然年度/半年度计划；第三章第十一条要求非现场与现场错开。",
+      judgmentBasis: "业务反馈明确取消默认非现场检查；现场检查按自然年度/半年度计划。",
       decisionResultTitle: "判断结果",
-      decisionResult: "现场按完整工作周排期，2次现场拆分上下半年；非现场作为5个工作日完成窗口并与现场错开。",
+      decisionResult: "现场按完整工作周排期，2次现场拆分上下半年；非现场只在用户人工新增时出现。",
       relatedRuleIds: ["H-1", "H-2", "H-3", "H-4", "H-5", "S-1", "S-2"],
       relatedTagIds: [],
       influences: influences("time", [
@@ -183,13 +179,11 @@ const affectedCount = (technicalRuleId: string, run?: SchedulingRun) =>
   run?.audit.ruleHitDistribution[technicalRuleId] ?? 0;
 
 const requiredInputFor = (item: BusinessRuleItem) => {
-  if (item.technicalRuleId === "P1") return "明确外部/协同B客户敞口≤3000万元时的现场检查频次。";
-  if (item.technicalRuleId === "P2") return "明确公立医院初始敞口≤6000万元时是否安排现场检查及次数。";
-  if (item.technicalRuleId === "P3") return "明确民营医院项目是否沿用公立医院或普通客户口径。";
-  if (item.technicalRuleId === "P4") return "明确商业保理业务是否沿用回租/直租检查频次。";
-  if (item.technicalRuleId === "P5") return "补齐集团检查对象的 member_count（旗下我司存量客户数）；存量≥2 后自动进入 R8/R9。";
-  if (item.technicalRuleId === "P6") return "补齐担保人、实控人或母公司旗下存量客户数字段。";
-  if (item.technicalRuleId === "P7") return "补充资产管理部负责人酌情增减的审批依据和最终次数。";
+  if (item.technicalRuleId === "P5") return "补齐集团检查对象的 member_count（旗下我司存量客户数）；补齐后自动进入集团客户现场检查口径。";
+  if (item.technicalRuleId === "R3") return "由部门确认内部客户本年是否安排现场检查；默认不自动生成正式检查任务。";
+  if (item.technicalRuleId === "R4") return "由部门确认协同A客户本年是否安排现场检查；默认不自动生成正式检查任务。";
+  if (item.technicalRuleId === "R15") return "由用户配置外部/协同B小额项目本年是否检查、检查次数、负责人和日期。";
+  if (item.technicalRuleId === "P7") return "记录资产部负责人酌情增减的审批依据、检查次数和人员安排。";
   return "确认人工处理口径和留痕要求。";
 };
 

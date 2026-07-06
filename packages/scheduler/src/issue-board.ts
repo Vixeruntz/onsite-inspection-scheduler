@@ -8,17 +8,15 @@ type IssueBoardOptions = {
 };
 
 const issueKinds: PublishIssueKind[] = ["rule_gap", "project_data_gap", "manual_confirm", "time_conflict", "hint"];
-const dataGapRules = new Set(["P5", "P6"]);
+const dataGapRules = new Set(["P5"]);
 
 const dataGapField = (ruleId: string | null | undefined) =>
-  ruleId === "P5" ? "memberCount" : ruleId === "P6" ? "relatedPartyStockCount" : null;
+  ruleId === "P5" ? "memberCount" : null;
 
 const dataGapAction = (ruleId: string | null | undefined) =>
   ruleId === "P5"
     ? "到项目维护页补齐集团旗下存量客户数。"
-    : ruleId === "P6"
-      ? "到项目维护页补齐担保人/母公司旗下存量客户数。"
-      : "到项目维护页补齐项目基础数据。";
+    : "到项目维护页补齐项目基础数据。";
 
 const checkTypeLabel = (task: Task) => (task.checkType === "onsite" ? "现场检查" : "非现场检查");
 
@@ -43,9 +41,7 @@ export const createIssueBoard = ({ run, projects, ruleDrafts = [] }: IssueBoardO
   const submittedRules = new Set(ruleDrafts.filter((draft) => draft.status === "submitted").map((draft) => draft.technicalRuleId));
   const issues: PublishIssue[] = [];
 
-  const blockedLogs = run.decisionLogs.filter(
-    (log) => log.step === "frequency" && log.result === "block" && (log.ruleHit === "RULE_GAP" || log.ruleHit?.startsWith("P"))
-  );
+  const blockedLogs = run.decisionLogs.filter((log) => log.step === "frequency" && log.result === "block");
   const logsByRule = new Map<string, typeof blockedLogs>();
   for (const log of blockedLogs) {
     const ruleId = log.ruleHit && log.ruleHit !== "RULE_GAP" ? log.ruleHit : "RULE_GAP";
@@ -81,7 +77,7 @@ export const createIssueBoard = ({ run, projects, ruleDrafts = [] }: IssueBoardO
 
   for (const task of run.tasks.filter((item) => item.status === "manual_needed" || item.status === "unplaceable")) {
     const taskRuleHit = run.decisionLogs.find((log) => log.taskId === task.id)?.ruleHit ?? null;
-    if (taskRuleHit === "RULE_GAP" || taskRuleHit?.startsWith("P")) continue;
+    if (taskRuleHit === "RULE_GAP" || dataGapRules.has(taskRuleHit ?? "")) continue;
     issues.push({
       id: `manual_confirm-${task.id}`,
       kind: "manual_confirm",

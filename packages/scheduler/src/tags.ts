@@ -126,6 +126,9 @@ export const defaultTagLibrary: TagDefinition[] = [
   tag("tag-project-warning", "flag.warning", "预警信号", "special_condition", ["project", "rule"], "出现预警信号，按处理方案安排检查", {
     fieldBinding: { entity: "project", field: "isWarning", value: true, mode: "equals" }
   }),
+  tag("tag-project-overdue", "flag.overdue", "已逾期", "special_condition", ["project", "rule"], "项目已逾期，按逾期现场检查口径处理", {
+    fieldBinding: { entity: "project", field: "isOverdue", value: true, mode: "equals" }
+  }),
   tag("tag-project-settled", "flag.settled_this_year", "当年结清", "special_condition", ["project", "rule"], "当年度结清项目免检", {
     fieldBinding: { entity: "project", field: "isSettledThisYear", value: true, mode: "equals" }
   }),
@@ -200,6 +203,24 @@ export const defaultTagLibrary: TagDefinition[] = [
   }),
   tag("tag-person-specialist-group", "person.specialist.group", "集团客户检查能力", "person_specialty", ["person", "rule"], "可承接集团客户、担保人、母公司检查", {
     fieldBinding: { entity: "person", field: "specialTags", value: "集团客户检查能力", mode: "includes" }
+  }),
+  tag("tag-person-specialist-gba", "person.specialist.gba_finance", "大湾区金融部客户检查", "person_specialty", ["person", "rule"], "可承接大湾区金融部客户检查", {
+    fieldBinding: { entity: "person", field: "specialTags", value: "大湾区金融部客户检查", mode: "includes" }
+  }),
+  tag("tag-person-specialist-beijing", "person.specialist.beijing_branch", "北京分公司客户检查", "person_specialty", ["person", "rule"], "可承接北京分公司客户检查", {
+    fieldBinding: { entity: "person", field: "specialTags", value: "北京分公司客户检查", mode: "includes" }
+  }),
+  tag("tag-person-specialist-shanghai", "person.specialist.shanghai_branch", "上海分公司客户检查", "person_specialty", ["person", "rule"], "可承接上海分公司客户检查", {
+    fieldBinding: { entity: "person", field: "specialTags", value: "上海分公司客户检查", mode: "includes" }
+  }),
+  tag("tag-person-specialist-green", "person.specialist.green_finance", "绿色金融部客户检查", "person_specialty", ["person", "rule"], "可承接绿色金融部客户检查", {
+    fieldBinding: { entity: "person", field: "specialTags", value: "绿色金融部客户检查", mode: "includes" }
+  }),
+  tag("tag-person-specialist-chengdu", "person.specialist.chengdu_office", "成都办事处客户检查", "person_specialty", ["person", "rule"], "可承接成都办事处客户检查", {
+    fieldBinding: { entity: "person", field: "specialTags", value: "成都办事处客户检查", mode: "includes" }
+  }),
+  tag("tag-person-specialist-zhejiang", "person.specialist.zhejiang_office", "浙江办事处客户检查", "person_specialty", ["person", "rule"], "可承接浙江办事处客户检查", {
+    fieldBinding: { entity: "person", field: "specialTags", value: "浙江办事处客户检查", mode: "includes" }
   }),
   tag("tag-person-specialist-offsite", "person.specialist.offsite_investigation", "非现场信息核查", "person_specialty", ["person", "rule"], "可承接征信、中登、法院、舆情等非现场信息核查", {
     fieldBinding: { entity: "person", field: "specialTags", value: "非现场信息核查", mode: "includes" }
@@ -541,10 +562,10 @@ const deriveBoundTags = (record: Record<string, unknown>, scope: TagScope, tagLi
 const tagIdForCode = (code: string, tagLibrary: TagDefinition[]) => byCode(tagLibrary).get(code)?.id;
 
 const stockCountForProject = (project: Project) =>
-  project.partyType === "group" ? project.memberCount : project.partyType === "guarantor" ? project.relatedPartyStockCount : null;
+  project.partyType === "group" ? project.memberCount : null;
 
 const stockCountAffectsFrequency = (project: Project) =>
-  (project.partyType === "group" || project.partyType === "guarantor") &&
+  project.partyType === "group" &&
   project.exposureBalance > 0 &&
   !project.isSettledThisYear &&
   !project.isNewWithin1y &&
@@ -553,8 +574,7 @@ const stockCountAffectsFrequency = (project: Project) =>
   project.customerType !== "internal" &&
   project.customerType !== "collab_a" &&
   project.industry !== "energy" &&
-  !project.hospitalType &&
-  project.bizType !== "factoring";
+  project.industry !== "healthcare";
 
 const derivedProjectTagCodes = (project: Project) => {
   const codes: string[] = [];
@@ -566,7 +586,7 @@ const derivedProjectTagCodes = (project: Project) => {
   if (project.exposureInit > 60_000_000) codes.push("exposure.init.gt_60m");
   else codes.push("exposure.init.le_60m");
 
-  if (project.partyType === "guarantor" || project.partyType === "group") {
+  if (project.partyType === "group") {
     const stockCount = stockCountForProject(project);
     if (stockCount === null || stockCount === undefined) {
       if (stockCountAffectsFrequency(project)) codes.push("related_party.stock.unknown");
@@ -583,25 +603,25 @@ const derivedProjectTagCodes = (project: Project) => {
     codes.push("schedule.exempted");
   }
 
-  if (!isExemptedFromSchedule && (project.isWarning || project.customerType === "internal" || codes.includes("related_party.stock.unknown"))) {
-    codes.push("schedule.manual_needed");
-  }
-  const needsAssetDecision =
+  const needsManualDecision =
     !isExemptedFromSchedule &&
     (
       Boolean(project.manualFrequencyRequested) ||
-      project.bizType === "factoring" ||
-      (project.hospitalType === "public_hospital" && project.exposureInit <= 60_000_000) ||
-      project.hospitalType === "private_hospital" ||
-      ((project.customerType === "external" || project.customerType === "collab_b") && project.exposureBalance <= 30_000_000) ||
-      codes.includes("related_party.stock.unknown")
+      project.isWarning ||
+      project.customerType === "internal" ||
+      project.customerType === "collab_a" ||
+      ((project.customerType === "external" || project.customerType === "collab_b") && project.exposureBalance <= 30_000_000)
     );
+  const needsProjectDataDecision = !isExemptedFromSchedule && codes.includes("related_party.stock.unknown");
+
+  if (needsManualDecision || needsProjectDataDecision) {
+    codes.push("schedule.manual_needed");
+  }
+  const needsAssetDecision = needsManualDecision || needsProjectDataDecision;
   if (needsAssetDecision) {
     codes.push("rule.asset_department_decides");
   }
-  if (
-    needsAssetDecision
-  ) {
+  if (needsProjectDataDecision) {
     codes.push("schedule.publish_blocked");
   }
   return codes;
@@ -672,25 +692,21 @@ export const ruleTagRefs: Record<string, string[]> = {
   "IN-3": tagIdsByCodes(["flag.new_within_1y"]),
   "IN-5": tagIdsByCodes(["customer.external", "customer.collab_b", "customer.collab_a", "customer.internal"]),
   R1: tagIdsByCodes(["flag.warning"]),
+  R0: tagIdsByCodes(["flag.overdue"]),
   R2: tagIdsByCodes(["risk.npl", "person.specialist.npl"]),
   R3: tagIdsByCodes(["customer.internal"]),
   R4: tagIdsByCodes(["customer.collab_a"]),
   R5: tagIdsByCodes(["industry.energy", "energy.grid_connected", "energy.account_monitored", "energy.realtime_monitored", "energy.repay_clean_3y"]),
-  R6: tagIdsByCodes(["industry.energy"]),
-  R7: tagIdsByCodes(["hospital.public"]),
+  R6: tagIdsByCodes(["industry.healthcare", "person.specialist.hospital"]),
+  R7: tagIdsByCodes(["industry.healthcare", "person.specialist.hospital"]),
   R8: tagIdsByCodes(["party.group"]),
   R9: tagIdsByCodes(["party.group"]),
-  R13: tagIdsByCodes(["party.guarantor", "related_party.stock.gt_3"]),
-  R14: tagIdsByCodes(["party.guarantor", "related_party.stock.le_3"]),
+  R13: tagIdsByCodes(["party.group", "related_party.stock.le_3"]),
   R10: tagIdsByCodes(["customer.external", "customer.collab_b"]),
   R11: tagIdsByCodes(["customer.external", "customer.collab_b"]),
   R12: tagIdsByCodes(["customer.external", "customer.collab_b"]),
-  P1: tagIdsByCodes(["customer.external", "customer.collab_b", "rule.asset_department_decides"]),
-  P2: tagIdsByCodes(["hospital.public", "rule.asset_department_decides"]),
-  P3: tagIdsByCodes(["hospital.private", "rule.asset_department_decides"]),
-  P4: tagIdsByCodes(["biz.factoring", "rule.asset_department_decides"]),
+  R15: tagIdsByCodes(["customer.external", "customer.collab_b", "rule.asset_department_decides"]),
   P5: tagIdsByCodes(["party.group", "related_party.stock.unknown", "rule.asset_department_decides"]),
-  P6: tagIdsByCodes(["party.guarantor", "related_party.stock.unknown", "rule.asset_department_decides"]),
   P7: tagIdsByCodes(["rule.asset_department_decides"])
 };
 

@@ -147,6 +147,7 @@ const unavailableMonthsColumns = ["unavailableMonths", "不可排月份", "不�
 const offsiteInfoChannelColumns = ["offsiteInfoChannels", "非现场资料渠道", "资料渠道"];
 const warningPlanColumns = ["warningPlan", "预警处理方案", "预警方案", "授信后预警处理方案"];
 const manualFrequencyRequestedColumns = ["manualFrequencyRequested", "资产部酌情增减", "是否资产部酌情增减", "人工增减频次"];
+const overdueColumns = ["isOverdue", "是否逾期", "逾期状态", "当前是否逾期"];
 
 const normalizePrimaryResponsibleDept = (value: string): Project["primaryResponsibleDept"] => {
   if (value.includes("业务部门") && !value.includes("资产")) return "business_department";
@@ -206,6 +207,7 @@ export const rowToProject = (row: RawRow, index: number, options: ImportProjects
     realtimeMonitored: yesNoFirst(row, realtimeMonitoredColumns),
     repayClean3y: yesNoFirst(row, repayClean3yColumns),
     isWarning: str(row["授信后检查要求"]).includes("预警"),
+    isOverdue: yesNoFirst(row, overdueColumns) ?? str(row["授信后检查要求"]).includes("逾期"),
     isSettledThisYear: settled,
     isNewWithin1y,
     lastOnsiteDate: excelDateToIso(firstPresent(row, lastOnsiteDateColumns)),

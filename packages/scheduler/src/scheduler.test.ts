@@ -53,13 +53,14 @@ describe("rule condition AST", () => {
 });
 
 describe("scheduler pipeline", () => {
-  it("marks P1/P4 rule gaps and blocks publish", () => {
+  it("treats small external and manual items as reminders instead of rule blockers", () => {
     const run = generateRun({ year: 2026, scope: "full_year" }, demoProjects, {
       now: "2026-05-29T08:00:00.000Z"
     });
-    expect(run.audit.ruleGap).toBeGreaterThan(0);
-    expect(run.audit.publishable).toBe(false);
-    expect(() => publish(run)).toThrow(/不能发布/);
+    expect(run.audit.ruleGap).toBe(0);
+    expect(run.audit.pendingManual).toBe(3);
+    expect(run.audit.publishable).toBe(true);
+    expect(publish(run).status).toBe("published");
   });
 
   it("keeps R3 manual-needed publish semantics separate from RULE_GAP", () => {
@@ -72,14 +73,14 @@ describe("scheduler pipeline", () => {
     expect(run.decisionLogs.find((log) => log.step === "frequency")?.result).toBe("warn");
   });
 
-  it("keeps rule gaps out of generated tasks and time conflicts", () => {
+  it("keeps manual configuration items out of rule-gap and time-conflict semantics", () => {
     const run = generateRun({ year: 2026, scope: "full_year" }, demoProjects, {
       now: "2026-05-29T08:00:00.000Z"
     });
-    const ruleGapProjectIds = new Set(["P006", "P012"]);
-    expect(run.tasks.filter((task) => ruleGapProjectIds.has(task.projectId))).toEqual([]);
+    const manualProjectIds = new Set(["P006", "P007", "P003"]);
+    expect(run.tasks.filter((task) => manualProjectIds.has(task.projectId)).every((task) => task.status === "manual_needed")).toBe(true);
     expect(run.conflicts.some((conflict) => conflict.kind === "RULE_GAP")).toBe(false);
-    expect(run.audit.pendingManual).toBe(1);
+    expect(run.audit.pendingManual).toBe(3);
   });
 
   it("places onsite tasks on complete work weeks only", () => {
@@ -94,12 +95,12 @@ describe("scheduler pipeline", () => {
     }
   });
 
-  it("places two-year onsite checks when the 24-month due date falls inside the plan year", () => {
+  it("uses the new annual onsite rule for 3000万到1亿外部项目", () => {
     const base = demoProjects.find((project) => project.id === "P001")!;
     const r12Project = {
       ...base,
       id: "PX-R12",
-      name: "两年一次边界",
+      name: "较小敞口年度检查",
       groupId: null,
       groupName: null,
       partyType: "lessee" as const,
@@ -120,12 +121,12 @@ describe("scheduler pipeline", () => {
     });
     const onsite = dueThisYear.tasks.find((task) => task.checkType === "onsite");
     expect(onsite?.scheduledDate).toBeTruthy();
-    expect(onsite!.scheduledDate! >= "2026-06-01").toBe(true);
+    expect(dueThisYear.decisionLogs.find((log) => log.step === "frequency")?.ruleHit).toBe("R12");
 
     const notDue = generateRun({ year: 2026, scope: "full_year" }, [{ ...r12Project, lastOnsiteDate: "2025-01-01" }], {
       now: "2026-05-29T08:00:00.000Z"
     });
-    expect(notDue.tasks.some((task) => task.checkType === "onsite")).toBe(false);
+    expect(notDue.tasks.some((task) => task.checkType === "onsite")).toBe(true);
   });
 
   it("avoids offsite soft-gap warnings when a clean window exists", () => {
@@ -229,9 +230,9 @@ describe("planning year workspace", () => {
     expect(planning.projectBatch.worksheetRows).toBe(305);
     expect(planning.readiness.find((gate) => gate.key === "projects")?.passed).toBe(true);
     expect(planning.readiness.find((gate) => gate.key === "people")?.passed).toBe(true);
-    expect(planning.readiness.find((gate) => gate.key === "rules")?.passed).toBe(false);
+    expect(planning.readiness.find((gate) => gate.key === "rules")?.passed).toBe(true);
     expect(planning.canGenerateSandbox).toBe(true);
-    expect(planning.canGenerateOfficial).toBe(false);
+    expect(planning.canGenerateOfficial).toBe(true);
   });
 
   it("keeps canGenerateOfficial scoped to annual readiness gates", () => {
@@ -274,14 +275,15 @@ describe("publish issue board", () => {
       ruleDrafts: []
     });
     const ruleGapIds = board.issues.filter((issue) => issue.kind === "rule_gap").map((issue) => issue.technicalRuleId).sort();
-    expect(ruleGapIds).toEqual(["P1", "P4"]);
+    expect(ruleGapIds).toEqual([]);
     expect(board.issues.some((issue) => issue.kind === "manual_confirm" && issue.technicalRuleId === "R3")).toBe(true);
-    expect(board.issues.some((issue) => issue.kind === "manual_confirm" && issue.technicalRuleId?.startsWith("P"))).toBe(false);
+    expect(board.issues.some((issue) => issue.kind === "manual_confirm" && issue.technicalRuleId === "R15")).toBe(true);
+    expect(board.issues.some((issue) => issue.kind === "manual_confirm" && issue.technicalRuleId === "R4")).toBe(true);
     expect(board.issues.some((issue) => issue.kind === "time_conflict" && issue.technicalRuleId === "RULE_GAP")).toBe(false);
-    expect(board.issues.some((issue) => ["P2", "P3", "P5", "P6"].includes(issue.technicalRuleId ?? ""))).toBe(false);
+    expect(board.issues.some((issue) => ["P1", "P2", "P3", "P4", "P5", "P6"].includes(issue.technicalRuleId ?? ""))).toBe(false);
   });
 
-  it("turns P5/P6 into project data gaps only when the candidate project truly lacks the field", () => {
+  it("turns P5 into a project data gap only when the candidate group project truly lacks the field", () => {
     const base = demoProjects.find((project) => project.id === "P001")!;
     const groupProject = {
       ...base,
@@ -310,7 +312,7 @@ describe("publish issue board", () => {
     expect(fixedBoard.issues.some((issue) => issue.technicalRuleId === "P5")).toBe(false);
   });
 
-  it("does not surface submitted rule drafts as current rule gaps", () => {
+  it("does not surface legacy submitted rule drafts as current rule gaps", () => {
     const workspace = createDemoWorkspace();
     const submittedP1 = createRuleDecisionDraft("P1", {
       status: "submitted",
@@ -324,10 +326,10 @@ describe("publish issue board", () => {
       ruleDrafts: [submittedP1]
     });
     expect(board.issues.some((issue) => issue.kind === "rule_gap" && issue.technicalRuleId === "P1")).toBe(false);
-    expect(board.issues.some((issue) => issue.kind === "rule_gap" && issue.technicalRuleId === "P4")).toBe(true);
+    expect(board.issues.some((issue) => issue.kind === "rule_gap" && issue.technicalRuleId === "P4")).toBe(false);
   });
 
-  it("shows only P4 as a rule blocker after P1 is covered in the candidate run", () => {
+  it("keeps legacy P1 drafts from changing the new candidate issue semantics", () => {
     const workspace = createDemoWorkspace();
     const submittedP1 = createRuleDecisionDraft("P1", {
       status: "submitted",
@@ -347,7 +349,8 @@ describe("publish issue board", () => {
       projects: workspace.projects,
       ruleDrafts: [submittedP1]
     });
-    expect(board.issues.filter((issue) => issue.kind === "rule_gap").map((issue) => issue.technicalRuleId)).toEqual(["P4"]);
+    expect(board.issues.filter((issue) => issue.kind === "rule_gap").map((issue) => issue.technicalRuleId)).toEqual([]);
+    expect(board.issues.filter((issue) => issue.kind === "manual_confirm").map((issue) => issue.technicalRuleId).sort()).toEqual(["R15", "R3", "R4"]);
   });
 });
 
@@ -412,9 +415,10 @@ describe("xlsx importer normalization", () => {
 });
 
 describe("business-language rule ordering", () => {
-  it("maps R1-R12 and P1-P7 to business text and policy evidence", () => {
+  it("maps the current business rules to business text and policy evidence", () => {
     const expected = [
       "R1",
+      "R0",
       "R2",
       "R3",
       "R4",
@@ -426,12 +430,8 @@ describe("business-language rule ordering", () => {
       "R10",
       "R11",
       "R12",
-      "P1",
-      "P2",
-      "P3",
-      "P4",
+      "R15",
       "P5",
-      "P6",
       "P7"
     ];
     for (const id of expected) {
@@ -442,16 +442,16 @@ describe("business-language rule ordering", () => {
       expect(businessRule?.tagRefs.length).toBeGreaterThan(0);
       expect(evidenceForRule(id).length).toBeGreaterThan(0);
       expect(evidenceForRule(id).every((entry) => !entry.sourceParagraph.includes("段落"))).toBe(true);
-      expect(evidenceForRule(id).every((entry) => entry.policyCitation.citationLabel.includes("第") || entry.policyCitation.articleNo === "红线要求")).toBe(true);
+      expect(evidenceForRule(id).every((entry) => Boolean(entry.policyCitation.citationLabel))).toBe(true);
       expect(defaultRuleSet.rules.find((rule) => rule.id === id)?.businessTitle).toBe(businessRule?.businessTitle);
       expect(defaultRuleSet.rules.find((rule) => rule.id === id)?.tagRefs?.length).toBeGreaterThan(0);
     }
   });
 
-  it("keeps rule-gap wording in business language while preserving blocking semantics", () => {
-    const ruleGap = businessRuleByTechnicalId("P1");
-    expect(ruleGap?.businessTitle).toContain("待资产部明确");
-    expect(ruleGap?.businessOutcome).toContain("制度写明以资产管理部要求为准");
+  it("keeps project-data-gap wording in business language while preserving blocking semantics", () => {
+    const ruleGap = businessRuleByTechnicalId("P5");
+    expect(ruleGap?.businessTitle).toContain("集团存量");
+    expect(ruleGap?.businessOutcome).toContain("补齐集团旗下存量客户数");
     expect(ruleGap?.publishImpact).toBe("blocks_publish");
   });
 });
@@ -509,7 +509,16 @@ describe("unified tag system", () => {
 
   it("maps project group tags to long-term responsible group tags before normal assignment", () => {
     const workspace = createDemoWorkspace();
-    const project = { ...demoProjects.find((item) => item.id === "P001")!, groupId: "G001", groupName: "崖州湾集团", tagIds: [] };
+    const project = {
+      ...demoProjects.find((item) => item.id === "P001")!,
+      groupId: "G001",
+      groupName: "崖州湾集团",
+      onsiteMaintainerId: null,
+      onsiteMaintainerName: null,
+      offsiteMaintainerId: null,
+      offsiteMaintainerName: null,
+      tagIds: []
+    };
     const owner = {
       ...workspace.people.find((item) => item.name === "徐珺")!,
       pool: ["asset7", "all26"] as Person["pool"],
@@ -579,7 +588,7 @@ describe("tag coverage summary", () => {
     });
 
     expect(summary.projectTagCoverageRate).toBeGreaterThan(0);
-    expect(summary.outputTags.some((tag) => tag.code === "schedule.publish_blocked" && tag.count > 0)).toBe(true);
+    expect(summary.outputTags.some((tag) => tag.code === "schedule.manual_needed" && tag.count > 0)).toBe(true);
     expect(summary.relationPairs.some((pair) => pair.type === "maintainer" && pair.status === "matched")).toBe(true);
   });
 });
@@ -631,15 +640,15 @@ describe("related party stock count rules", () => {
     expect(small.audit.onsiteTasks).toBe(1);
   });
 
-  it("blocks as P6 only when related-party stock count is missing", () => {
+  it("does not block guarantor projects when related-party stock count is missing", () => {
     const missing = generateRun({ year: 2026, scope: "full_year" }, [{ ...guarantorBase, relatedPartyStockCount: null }], {
       now: "2026-05-29T08:00:00.000Z"
     });
-    expect(missing.audit.ruleGap).toBe(1);
-    expect(missing.decisionLogs.find((log) => log.step === "frequency")?.ruleHit).toBe("P6");
+    expect(missing.audit.ruleGap).toBe(0);
+    expect(missing.decisionLogs.find((log) => log.step === "frequency")?.ruleHit).toBe("R11");
   });
 
-  it("turns P6 into executable frequency when related-party stock count is present", () => {
+  it("uses customer type and exposure tiers for guarantor projects regardless of related-party stock count", () => {
     const large = generateRun({ year: 2026, scope: "full_year" }, [{ ...guarantorBase, relatedPartyStockCount: 4 }], {
       now: "2026-05-29T08:00:00.000Z"
     });
@@ -648,10 +657,10 @@ describe("related party stock count rules", () => {
     });
 
     expect(large.audit.ruleGap).toBe(0);
-    expect(large.decisionLogs.find((log) => log.step === "frequency")?.ruleHit).toBe("R13");
-    expect(large.audit.onsiteTasks).toBe(2);
+    expect(large.decisionLogs.find((log) => log.step === "frequency")?.ruleHit).toBe("R11");
+    expect(large.audit.onsiteTasks).toBe(1);
     expect(small.audit.ruleGap).toBe(0);
-    expect(small.decisionLogs.find((log) => log.step === "frequency")?.ruleHit).toBe("R14");
+    expect(small.decisionLogs.find((log) => log.step === "frequency")?.ruleHit).toBe("R11");
     expect(small.audit.onsiteTasks).toBe(1);
   });
 });
@@ -673,7 +682,8 @@ describe("rule system map and tag taxonomy", () => {
       expect(step.decisionResultTitle).toBe("判断结果");
       expect(step.influences.length).toBeGreaterThan(0);
     }
-    expect(systemMap.pendingDecisions.some((decision) => decision.technicalRuleId === "P1" && decision.publishImpact === "blocks_publish")).toBe(true);
+    expect(systemMap.pendingDecisions.some((decision) => decision.technicalRuleId === "P5" && decision.publishImpact === "blocks_publish")).toBe(true);
+    expect(systemMap.pendingDecisions.some((decision) => decision.technicalRuleId === "R15" && decision.publishImpact === "manual_needed")).toBe(true);
   });
 
   it("groups tags by business object and shows affected rules", () => {
@@ -695,7 +705,7 @@ describe("rule system map and tag taxonomy", () => {
 });
 
 describe("rule decision drafts", () => {
-  it("generates reviewable rule suggestions for current hard blockers", () => {
+  it("generates manual suggestions without creating legacy rule drafts", () => {
     const run = generateRun({ year: 2026, scope: "full_year" }, demoProjects, {
       now: "2026-05-29T08:00:00.000Z"
     });
@@ -706,17 +716,14 @@ describe("rule decision drafts", () => {
       now: "2026-05-29T08:00:00.000Z"
     });
 
-    expect(result.batch.summary.generatedDrafts).toBe(2);
-    expect(result.batch.summary.manualSuggestions).toBe(1);
-    expect(run.audit.pendingManual).toBe(1);
-    expect(result.drafts.map((draft) => draft.technicalRuleId).sort()).toEqual(["P1", "P4"]);
-    const p1 = result.drafts.find((draft) => draft.technicalRuleId === "P1")!;
-    expect(p1.onsite).toEqual({ count: 1, period: "two_years" });
-    expect(p1.offsite).toEqual({ count: 1, period: "year" });
-    expect(p1.suggestionMeta?.reviewStatus).toBe("needs_review");
+    expect(result.batch.summary.generatedDrafts).toBe(0);
+    expect(result.batch.summary.manualSuggestions).toBe(3);
+    expect(run.audit.pendingManual).toBe(3);
+    expect(result.drafts).toEqual([]);
+    expect(result.batch.manualSuggestions.map((item) => item.projectId).sort()).toEqual(["P003", "P006", "P007"]);
   });
 
-  it("does not overwrite employee edited suggestion drafts", () => {
+  it("does not revive old P1 suggestion drafts under the replaced rule set", () => {
     const run = generateRun({ year: 2026, scope: "full_year" }, demoProjects, {
       now: "2026-05-29T08:00:00.000Z"
     });
@@ -744,34 +751,26 @@ describe("rule decision drafts", () => {
     });
 
     expect(result.drafts.some((draft) => draft.technicalRuleId === "P1")).toBe(false);
-    expect(result.batch.skippedItems.some((item) => item.technicalRuleId === "P1" && item.reason.includes("员工已编辑"))).toBe(true);
+    expect(result.batch.skippedItems.some((item) => item.technicalRuleId === "P1")).toBe(false);
   });
 
-  it("turns a P1 rule gap into a concrete frequency rule for what-if runs", () => {
+  it("lets employees change a manual task check type without changing original rule judgment", () => {
     const p1Project = demoProjects.filter((project) => project.id === "P006");
     const before = generateRun({ year: 2026, scope: "full_year" }, p1Project, {
       now: "2026-05-29T08:00:00.000Z"
     });
-    expect(before.audit.ruleGap).toBe(1);
+    expect(before.audit.ruleGap).toBe(0);
+    expect(before.audit.pendingManual).toBe(1);
+    expect(before.decisionLogs.find((log) => log.step === "frequency")?.ruleHit).toBe("R15");
 
-    const draft = createRuleDecisionDraft("P1", {
-      onsite: { count: 0, period: "year" },
-      offsite: { count: 1, period: "year" },
-      businessNote: "小额外部/协同B客户本年度不安排现场，保留一次非现场检查。",
-      confirmerNote: "测试确认"
-    }, "2026-05-29T08:00:00.000Z");
-    const draftRuleset = applyRuleDecisionDrafts(defaultRuleSet, [draft], "draft");
-    const after = generateRun({ year: 2026, scope: "full_year" }, p1Project, {
-      ruleset: draftRuleset,
-      now: "2026-05-29T08:00:00.000Z"
-    });
-
-    expect(after.audit.ruleGap).toBe(0);
+    const task = before.tasks[0]!;
+    const after = overrideDecision(before, task.id, "checkType", "offsite", "测试：人工改为非现场");
     expect(after.audit.offsiteTasks).toBe(1);
-    expect(after.decisionLogs.find((log) => log.step === "frequency")?.ruleHit).toBe("P1");
+    expect(after.decisionLogs.find((log) => log.step === "frequency")?.ruleHit).toBe("R15");
+    expect(after.decisionLogs.at(-1)?.step).toBe("override");
   });
 
-  it("keeps unresolved P2 drafts from changing publish blocking semantics", () => {
+  it("keeps unresolved legacy P2 drafts from changing publish semantics", () => {
     const p2Project = demoProjects.filter((project) => project.id === "P012");
     const before = generateRun({ year: 2026, scope: "full_year" }, p2Project, {
       now: "2026-05-29T08:00:00.000Z"
@@ -783,9 +782,9 @@ describe("rule decision drafts", () => {
       now: "2026-05-29T08:00:00.000Z"
     });
 
-    expect(before.audit.ruleGap).toBe(1);
-    expect(after.audit.ruleGap).toBe(1);
-    expect(after.audit.publishable).toBe(false);
+    expect(before.audit.ruleGap).toBe(0);
+    expect(after.audit.ruleGap).toBe(0);
+    expect(after.audit.publishable).toBe(true);
   });
 });
 
@@ -811,19 +810,37 @@ describe("business-readable decision chain", () => {
   });
 
   it("keeps rule-gap wording business-first while preserving traceability", () => {
-    const run = generateRun({ year: 2026, scope: "full_year" }, demoProjects, {
+    const base = demoProjects.find((project) => project.id === "P001")!;
+    const groupProject = {
+      ...base,
+      id: "PX01",
+      name: "集团存量待补测试",
+      partyType: "group" as const,
+      groupId: "GX",
+      groupName: "测试集团",
+      customerType: "external" as const,
+      industry: "other" as const,
+      hospitalType: null,
+      bizType: "leaseback" as const,
+      isWarning: false,
+      isNpl: false,
+      isSettledThisYear: false,
+      isNewWithin1y: false,
+      memberCount: null
+    };
+    const run = generateRun({ year: 2026, scope: "full_year" }, [groupProject], {
       now: "2026-05-29T08:00:00.000Z"
     });
     const explanations = createDecisionExplanations({
-      project: demoProjects.find((project) => project.id === "P006")!,
-      logs: run.decisionLogs.filter((log) => log.projectId === "P006"),
-      tasks: run.tasks.filter((task) => task.projectId === "P006")
+      project: groupProject,
+      logs: run.decisionLogs.filter((log) => log.projectId === "PX01"),
+      tasks: run.tasks.filter((task) => task.projectId === "PX01")
     });
     const ruleGap = explanations.find((item) => item.impact === "blocks_publish")!;
 
-    expect(ruleGap.businessStepTitle).not.toContain("P1");
-    expect(ruleGap.businessAnswer).not.toContain("P1");
+    expect(ruleGap.businessStepTitle).not.toContain("P5");
+    expect(ruleGap.businessAnswer).not.toContain("P5");
     expect(ruleGap.businessAnswer).toContain("不允许正式发布");
-    expect(ruleGap.trace.technicalRuleId).toBe("P1");
+    expect(ruleGap.trace.technicalRuleId).toBe("P5");
   });
 });

@@ -42,6 +42,7 @@ import {
   importProjectsFromXlsxBuffer,
   isRunLocked,
   latestRunEndDate,
+  adjustProjectTaskCount,
   overrideDecision,
   publish,
   isResolvedRuleDraft,
@@ -346,7 +347,7 @@ export class WorkspaceService {
         const evidence = evidenceForRule(item.technicalRuleId);
         const evidenceLabels = evidence.map((entry) => entry.policyCitation?.citationLabel ?? entry.sourceParagraph);
         const isManualConfirmed = draft?.status === "submitted";
-        const isDataGap = ["P5", "P6"].includes(item.technicalRuleId) && !isManualConfirmed;
+        const isDataGap = item.technicalRuleId === "P5" && !isManualConfirmed;
         const authorityType: RuleRegistryItem["authorityType"] = isManualConfirmed
           ? "manual_confirmed"
           : item.publishImpact === "can_publish"
@@ -553,7 +554,7 @@ export class WorkspaceService {
     const draft = this.requireRuleDraft(technicalRuleId);
     const businessRule = businessRuleByTechnicalId(technicalRuleId);
     const isManualConfirmation = businessRule?.publishImpact === "manual_needed";
-    if (["P5", "P6"].includes(technicalRuleId)) {
+    if (technicalRuleId === "P5") {
       throw new BadRequestException("该事项属于项目基础数据缺口，请先到项目维护补齐数据后再重新校验规则");
     }
     if (isManualConfirmation && (!draft.businessNote.trim() || !draft.confirmerNote.trim())) {
@@ -627,11 +628,11 @@ export class WorkspaceService {
     if (!filename.toLowerCase().endsWith(".xlsx")) {
       throw new BadRequestException("请上传 .xlsx 格式的年度项目表");
     }
-    const shouldPreserveBusinessNames = filename.includes("端到端测试数据包");
-    const importedProjects = importProjectsFromXlsxBuffer(file.buffer, { desensitize: !shouldPreserveBusinessNames, year });
+    const importedProjects = importProjectsFromXlsxBuffer(file.buffer, { desensitize: false, year });
     if (!importedProjects.length) {
       throw new BadRequestException("未识别到可导入的项目数据");
     }
+    this.workspace.people = this.mergeMaintainersIntoPeople(importedProjects);
     const tagLibrary = this.effectiveTagLibrary(importedProjects, this.workspace.people);
     this.workspace.projects = importedProjects.map((project) => syncProjectTags(this.normalizeProjectMaintainerIds(project), tagLibrary));
     this.projectBatchFilename = filename;
@@ -699,6 +700,7 @@ export class WorkspaceService {
       realtimeMonitored: payload.realtimeMonitored ?? null,
       repayClean3y: payload.repayClean3y ?? null,
       isWarning: payload.isWarning ?? false,
+      isOverdue: payload.isOverdue ?? false,
       isSettledThisYear: payload.isSettledThisYear ?? false,
       isNewWithin1y: payload.isNewWithin1y ?? false,
       lastOnsiteDate: payload.lastOnsiteDate ?? null,
@@ -965,6 +967,13 @@ export class WorkspaceService {
     return this.runs.get(id);
   }
 
+  private replaceRun(run: SchedulingRun) {
+    this.runs.set(run.id, run);
+    if (this.workspace.currentRun.id === run.id) this.workspace.currentRun = run;
+    if (this.workspace.asset7Run.id === run.id) this.workspace.asset7Run = run;
+    if (this.ruleValidationRun?.id === run.id) this.ruleValidationRun = run;
+  }
+
   generate(mode: AssigneePoolMode = "sampleMaintainers", runType: "official" | "what_if" = "official") {
     if (runType === "official" && !this.workspace.planningYear.canGenerateOfficial) {
       throw new BadRequestException("年度数据准备闸门未全部通过，不能生成正式排期");
@@ -1011,8 +1020,7 @@ export class WorkspaceService {
     const run = this.requireRun(id);
     if (run.runType !== "official") throw new BadRequestException("只有正式排期可以归档");
     const archived: SchedulingRun = { ...run, status: "archived" };
-    this.runs.set(id, archived);
-    if (this.workspace.currentRun.id === id) this.workspace.currentRun = archived;
+    this.replaceRun(archived);
     this.rebuildPlanning();
     return archived;
   }
@@ -1045,13 +1053,12 @@ export class WorkspaceService {
         : task
     );
     const next: SchedulingRun = { ...run, tasks: nextTasks };
-    this.runs.set(id, next);
-    if (this.workspace.currentRun.id === id) this.workspace.currentRun = next;
+    this.replaceRun(next);
     this.persistState();
     return next;
   }
 
-  overrideTask(id: string, taskId: string, body: { field: "assigneeId" | "scheduledDate" | "manualDisposition"; value: string | null; reason: string }) {
+  overrideTask(id: string, taskId: string, body: { field: "assigneeId" | "scheduledDate" | "manualDisposition" | "checkType"; value: string | null; reason: string }) {
     const run = this.requireRun(id);
     this.assertRunEditable(run);
     const overridden = overrideDecision(run, taskId, body.field, body.value, body.reason);
@@ -1069,8 +1076,21 @@ export class WorkspaceService {
             )
           }
         : overridden;
-    this.runs.set(id, next);
-    if (this.workspace.currentRun.id === id) this.workspace.currentRun = next;
+    this.replaceRun(next);
+    this.persistState();
+    return next;
+  }
+
+  adjustProjectTaskCount(id: string, projectId: string, body: { checkType: Task["checkType"]; count: number; reason: string }) {
+    const run = this.requireRun(id);
+    this.assertRunEditable(run);
+    const project = this.workspace.projects.find((item) => item.id === projectId);
+    if (!project) throw new BadRequestException(`Project not found: ${projectId}`);
+    if (body.checkType !== "onsite" && body.checkType !== "offsite") {
+      throw new BadRequestException("检查形式仅支持现场或非现场");
+    }
+    const next = adjustProjectTaskCount(run, project, body.checkType, body.count, body.reason || "人工调整检查次数");
+    this.replaceRun(next);
     this.persistState();
     return next;
   }
@@ -1093,6 +1113,40 @@ export class WorkspaceService {
 
   private effectiveTagLibrary(projects = this.workspace.projects, people = this.workspace.people) {
     return extendTagLibraryWithRelationships(this.tagLibrary, projects, people);
+  }
+
+  private mergeMaintainersIntoPeople(projects: Project[]) {
+    const existingNames = new Set(this.workspace.people.map((person) => person.name));
+    const maintainerNames = [
+      ...new Set(
+        projects
+          .flatMap((project) => [project.onsiteMaintainerName, project.offsiteMaintainerName])
+          .filter((name): name is string => Boolean(name?.trim()))
+      )
+    ].filter((name) => !existingNames.has(name));
+    if (!maintainerNames.length) return this.workspace.people;
+    const nextPeople = [...this.workspace.people];
+    for (const [index, name] of maintainerNames.entries()) {
+      nextPeople.push({
+        id: `excel-maintainer-${String(this.workspace.people.length + index + 1).padStart(3, "0")}`,
+        name,
+        baseCity: "深圳",
+        dept: "Excel原维护人",
+        specialTags: [],
+        longTermGroupIds: [],
+        longTermProjectIds: [],
+        isActive: true,
+        activeFrom: null,
+        activeTo: null,
+        pool: ["asset7", "all26", "sampleMaintainers", "businessSupport"],
+        responsibilityRoles: ["business_owner", "business_support", "report_owner"],
+        annualOnsiteWeekCapacity: 24,
+        monthlyOnsiteLimit: 2,
+        offsiteTaskCapacity: 24,
+        unavailableMonths: []
+      });
+    }
+    return nextPeople;
   }
 
   private normalizeProjectMaintainerIds(project: Project): Project {

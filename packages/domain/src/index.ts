@@ -143,6 +143,7 @@ export const ProjectSchema = z.object({
   realtimeMonitored: z.boolean().nullable(),
   repayClean3y: z.boolean().nullable(),
   isWarning: z.boolean(),
+  isOverdue: z.boolean().optional(),
   isSettledThisYear: z.boolean(),
   isNewWithin1y: z.boolean(),
   lastOnsiteDate: z.string().nullable(),
@@ -235,6 +236,8 @@ export type RuleImpactType =
 export type AssignmentPriorityKey =
   | "ownership_project"
   | "ownership_group"
+  | "healthcare_default"
+  | "direct_default"
   | "capability"
   | "maintainer"
   | "load_balance";
@@ -871,6 +874,6 @@ export const labelMaps = {
   }
 } as const;
 
-export const ruleGapIds = ["P1", "P2", "P3", "P4", "P5", "P6", "P7"] as const;
+export const ruleGapIds = ["P5"] as const;
 
 export type RuleGapId = (typeof ruleGapIds)[number];

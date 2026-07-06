@@ -226,9 +226,18 @@ export class RunsController {
   overrideTask(
     @Param("id") id: string,
     @Param("taskId") taskId: string,
-    @Body() body: { field: "assigneeId" | "scheduledDate" | "manualDisposition"; value: string | null; reason: string }
+    @Body() body: { field: "assigneeId" | "scheduledDate" | "manualDisposition" | "checkType"; value: string | null; reason: string }
   ) {
     return this.workspace.overrideTask(id, taskId, body);
+  }
+
+  @Post("runs/:id/projects/:projectId/task-count")
+  adjustProjectTaskCount(
+    @Param("id") id: string,
+    @Param("projectId") projectId: string,
+    @Body() body: { checkType: Task["checkType"]; count: number; reason: string }
+  ) {
+    return this.workspace.adjustProjectTaskCount(id, projectId, body);
   }
 
   @Patch("runs/:id/tasks/:taskId/status")

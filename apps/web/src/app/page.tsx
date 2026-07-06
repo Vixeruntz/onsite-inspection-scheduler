@@ -328,7 +328,7 @@ const fallbackRuleRegistry = (): RuleRegistryItem[] =>
     .sort((a, b) => a.order - b.order)
     .map((item) => {
       const evidence = evidenceForRule(item.technicalRuleId);
-      const isDataGap = ["P5", "P6"].includes(item.technicalRuleId);
+      const isDataGap = item.technicalRuleId === "P5";
       const authorityType: RuleRegistryItem["authorityType"] = item.publishImpact === "can_publish" ? "policy_compiled" : "system_builtin";
       const status: RuleRegistryItem["status"] = item.publishImpact === "can_publish" ? "effective" : isDataGap ? "pending_data" : "pending_action";
       return {
@@ -813,7 +813,21 @@ const personResponsibilityLabels: Record<string, string> = {
   rectification_owner: "整改跟进"
 };
 
-const personSpecialtyOptions = ["直租专员", "问题项目专员", "能源环保检查能力", "医院项目检查能力", "集团客户检查能力", "非现场信息核查", "租赁物现场检查"];
+const personSpecialtyOptions = [
+  "直租专员",
+  "问题项目专员",
+  "能源环保检查能力",
+  "医院项目检查能力",
+  "集团客户检查能力",
+  "大湾区金融部客户检查",
+  "北京分公司客户检查",
+  "上海分公司客户检查",
+  "绿色金融部客户检查",
+  "成都办事处客户检查",
+  "浙江办事处客户检查",
+  "非现场信息核查",
+  "租赁物现场检查"
+];
 const fallbackSchedulePersonTypeLabels = new Set(personSpecialtyOptions);
 const offsiteChannelOptions = ["征信系统", "中登网", "法院/被执行人查询", "财务报表", "电话访谈", "网络/媒体", "舆情监控"];
 const manualAssigneeFilterValue = "__manual__";
@@ -1024,31 +1038,28 @@ const taskWithProjectMatchesScheduleFilters = (
 const projectIsExempted = (project: Project) =>
   project.exposureBalance <= 0 || project.isSettledThisYear || (project.isNewWithin1y && !project.companySpecialRequirement);
 
-const projectNeedsRuleDecision = (project: Project) =>
-  project.bizType === "factoring" ||
-  ((project.customerType === "external" || project.customerType === "collab_b") && project.exposureBalance <= 30_000_000) ||
-  (project.hospitalType === "public_hospital" && project.exposureInit <= 60_000_000);
+const projectNeedsRuleDecision = (_project: Project) => false;
 
 const stockCountAffectsFrequency = (project: Project) =>
-  (project.partyType === "group" || project.partyType === "guarantor") &&
+  project.partyType === "group" &&
   !projectIsExempted(project) &&
   !project.isWarning &&
   !project.isNpl &&
   project.customerType !== "internal" &&
   project.customerType !== "collab_a" &&
   project.industry !== "energy" &&
-  !project.hospitalType &&
-  project.bizType !== "factoring";
+  project.industry !== "healthcare";
 
 const projectFrequencyBasis = (project: Project) => {
   if (projectIsExempted(project)) return "免检/不入池";
+  if (project.isOverdue) return "逾期项目：年度2次现场";
   if (project.isNpl) return "不良类：年度不少于2次现场";
-  if (project.isWarning) return "预警客户：按处理方案安排";
-  if (project.customerType === "internal") return "内部客户：原则上不强制";
-  if (project.customerType === "collab_a") return "协同A：现场不要求";
-  if (project.industry === "energy") return "能源环保专项";
-  if (project.hospitalType) return "医院专项";
-  if (project.partyType === "group" || project.partyType === "guarantor") return "集团/担保人存量口径";
+  if (project.isWarning) return "预警客户：部门确认是否检查";
+  if (project.customerType === "internal") return "内部客户：部门确认是否检查";
+  if (project.customerType === "collab_a") return "协同A：部门确认是否检查";
+  if (project.industry === "energy") return "能源环保：满足条件免现场，否则继续分档";
+  if (project.industry === "healthcare") return project.exposureBalance > 50_000_000 ? "医疗健康：>5000万安排1次现场" : "医疗健康：≤5000万不生成任务";
+  if (project.partyType === "group") return "集团客户：按旗下存量客户数分档";
   if (project.customerType === "external" || project.customerType === "collab_b") return "外部/协同B敞口分档";
   return "普通全面检查";
 };
@@ -1081,16 +1092,11 @@ const getProjectFieldRequirements = (project: Project): ProjectFieldRequirement[
   !project.creditStart ? requirement("creditStart", "授信开始日", "scope", ["creditStart"], "授信开始日用于判断当年新增和项目期限。") : null,
   !project.creditEnd ? requirement("creditEnd", "授信结束日", "scope", ["creditEnd"], "授信结束日用于判断项目期限和是否满足免检条件。") : null,
   !project.primaryResponsibleDept ? requirement("primaryResponsibleDept", "主责部门", "owner", ["primaryResponsibleDept"], "主责部门用于确定检查责任主体。") : null,
-  project.industry === "healthcare" && !project.hospitalType ? requirement("hospitalType", "医院类型", "frequency", ["hospitalType"], "医疗健康项目需要区分公立医院和民营医院，才能判断专项频次。") : null,
-  project.hospitalType === "public_hospital" && project.exposureInit > 60_000_000 && !project.termHalf ? requirement("termHalf", "项目中期日期", "frequency", ["termHalf"], "公立医院大额项目按项目中期安排现场检查，需要维护中期日期。") : null,
   project.partyType === "group" && stockCountAffectsFrequency(project) && (project.memberCount === null || project.memberCount === undefined)
-    ? requirement("memberCount", "集团旗下存量客户数", "frequency", ["memberCount"], "集团检查对象需要填写 member_count（旗下我司存量客户数），用于判断 R8/R9 现场检查频次。")
-    : null,
-  project.partyType === "guarantor" && stockCountAffectsFrequency(project) && (project.relatedPartyStockCount === null || project.relatedPartyStockCount === undefined)
-    ? requirement("relatedPartyStockCount", "担保人/母公司旗下存量客户数", "frequency", ["relatedPartyStockCount"], "担保人、实控人或母公司需要填写旗下存量客户数，用于判断 R13/R14 现场检查频次。")
+    ? requirement("memberCount", "集团旗下存量客户数", "frequency", ["memberCount"], "集团检查对象需要填写旗下我司存量客户数，用于判断集团客户现场检查次数。")
     : null,
   project.industry === "energy" && project.exposureBalance <= 300_000_000 && (project.gridConnected === null || project.accountMonitored === null || project.repayClean3y === null)
-    ? requirement("energyExemption", "能源豁免条件", "frequency", ["gridConnected", "accountMonitored", "repayClean3y"], "能源环保项目需确认并网、账户监管和还款情况，才能判断是否免现场检查。")
+    ? requirement("energyExemption", "能源豁免条件", "frequency", ["gridConnected", "accountMonitored", "repayClean3y"], "能源环保项目可补充并网、账户监管和近三年还款情况，用于判断是否免现场检查；缺失不阻断发布。", "确认能源豁免条件", "warn")
     : null,
   project.isWarning && !project.warningPlan ? requirement("warningPlan", "预警处理方案", "frequency", ["warningPlan"], "预警客户按处理方案及时安排检查，需要先补充处理方案。") : null,
   project.companySpecialRequirement && !project.approvalRequirement ? requirement("approvalRequirement", "特殊要求依据", "frequency", ["approvalRequirement"], "公司或批复存在特殊要求时，需要记录依据，后续排期才可追溯。") : null
@@ -1152,7 +1158,8 @@ const applyEnergyPreviewUpdates = (project: Project, values: Record<EnergyFieldK
 
 const projectSchedulingReadiness = (project: Project): ProjectSchedulingReadiness => {
   const fieldRequirements = getProjectFieldRequirements(project);
-  const missingFields = fieldRequirements.map((item) => item.label);
+  const blockingRequirements = fieldRequirements.filter((item) => item.severity === "block");
+  const missingFields = blockingRequirements.map((item) => item.label);
   const needsRuleDecision = projectNeedsRuleDecision(project);
   const excluded = projectIsExempted(project);
   const status: ProjectSchedulingStatus = missingFields.length
@@ -1407,7 +1414,7 @@ const processingReasonFor = (decision: PendingRuleDecision, draft?: RuleDecision
 const processingImpactFor = (decision: PendingRuleDecision) =>
   decision.publishImpact === "blocks_publish" ? "影响正式发布" : "进入发布前待办";
 
-const dataGapRuleIds = new Set(["P5", "P6"]);
+const dataGapRuleIds = new Set(["P5"]);
 
 const isDataGapDecision = (decision: PendingRuleDecision | null | undefined) =>
   Boolean(decision && dataGapRuleIds.has(decision.technicalRuleId));
@@ -1463,35 +1470,20 @@ const pendingDecisionTitleMap: Record<string, PendingDecisionTitle> = {
     subject: "内部客户",
     confirmationTarget: "是否安排检查及人工留痕要求"
   },
-  P2: {
-    problemType: "检查次数待确认",
-    subject: "公立医院初始敞口≤6000万元",
-    confirmationTarget: "是否安排现场检查及次数"
-  },
-  P3: {
-    problemType: "行业口径待确认",
-    subject: "民营医院项目",
-    confirmationTarget: "沿用公立医院还是普通客户频次"
+  R4: {
+    problemType: "检查安排待确认",
+    subject: "协同A客户",
+    confirmationTarget: "是否安排检查及人工留痕要求"
   },
   P5: {
     problemType: "基础数据待补齐",
     subject: "集团检查对象",
     confirmationTarget: "member_count / 集团旗下存量客户数"
   },
-  P6: {
-    problemType: "基础数据待补齐",
-    subject: "担保人/实控人/母公司",
-    confirmationTarget: "旗下存量客户数"
-  },
-  P4: {
-    problemType: "业务类型口径待确认",
-    subject: "商业保理业务",
-    confirmationTarget: "是否沿用回租/直租检查频次"
-  },
-  P1: {
-    problemType: "检查次数待确认",
+  R15: {
+    problemType: "检查安排待确认",
     subject: "外部/协同B小额敞口",
-    confirmationTarget: "现场和非现场检查次数"
+    confirmationTarget: "是否检查、检查类型、次数、负责人和日期"
   }
 };
 
@@ -2196,6 +2188,7 @@ function ProjectHandlingDrawer({
                 <div className="form-grid">
                   <label>客户类型<select className="select" value={project.customerType} onChange={(event) => onUpdate({ customerType: event.target.value as Project["customerType"] })}>{Object.entries(labelMaps.customerType).map(([value, label]) => <option value={value} key={value}>{label}</option>)}</select></label>
                   <label>风险分类<select className="select" value={project.riskGrade} onChange={(event) => onUpdate({ riskGrade: event.target.value as Project["riskGrade"], isNpl: ["substandard", "doubtful", "loss"].includes(event.target.value) })}>{Object.entries(labelMaps.riskGrade).map(([value, label]) => <option value={value} key={value}>{label}</option>)}</select></label>
+                  <label className="check-line"><input type="checkbox" checked={project.isOverdue ?? false} onChange={(event) => onUpdate({ isOverdue: event.target.checked })} />是否逾期</label>
                   <label>风险敞口余额<input className="search" type="number" value={project.exposureBalance} onChange={(event) => onUpdate({ exposureBalance: Number(event.target.value) })} /></label>
                   <label className={`field-label ${isFieldHighlighted("creditStart") ? "field-label-missing" : ""}`}>授信开始<input ref={setFieldRef("creditStart")} className="search" type="date" value={project.creditStart} onChange={(event) => onUpdate({ creditStart: event.target.value })} /></label>
                   <label className={`field-label ${isFieldHighlighted("creditEnd") ? "field-label-missing" : ""}`}>授信结束<input ref={setFieldRef("creditEnd")} className="search" type="date" value={project.creditEnd} onChange={(event) => onUpdate({ creditEnd: event.target.value })} /></label>
@@ -3181,6 +3174,7 @@ function ProjectInputView({
                 <div className="form-grid">
                   <label>客户类型<select className="select" value={draft.customerType} onChange={(event) => updateDraft({ customerType: event.target.value as Project["customerType"] })}>{Object.entries(labelMaps.customerType).map(([value, label]) => <option value={value} key={value}>{label}</option>)}</select></label>
                   <label>风险分类<select className="select" value={draft.riskGrade} onChange={(event) => updateDraft({ riskGrade: event.target.value as Project["riskGrade"], isNpl: ["substandard", "doubtful", "loss"].includes(event.target.value) })}>{Object.entries(labelMaps.riskGrade).map(([value, label]) => <option value={value} key={value}>{label}</option>)}</select></label>
+                  <label className="check-line"><input type="checkbox" checked={draft.isOverdue ?? false} onChange={(event) => updateDraft({ isOverdue: event.target.checked })} />是否逾期</label>
                   <label>风险敞口余额<input className="search" type="number" value={draft.exposureBalance} onChange={(event) => updateDraft({ exposureBalance: Number(event.target.value) })} /></label>
                   <label className={`field-label ${isFieldHighlighted("creditStart") ? "field-label-missing" : ""}`}>授信开始<input ref={setFieldRef("creditStart")} className="search" type="date" value={draft.creditStart} onChange={(event) => updateDraft({ creditStart: event.target.value })} /></label>
                   <label className={`field-label ${isFieldHighlighted("creditEnd") ? "field-label-missing" : ""}`}>授信结束<input ref={setFieldRef("creditEnd")} className="search" type="date" value={draft.creditEnd} onChange={(event) => updateDraft({ creditEnd: event.target.value })} /></label>
@@ -3487,7 +3481,8 @@ function ProjectInputView({
               <div className="policy-editor-section">
                 <div className="policy-editor-heading"><span>第三章第十一至十四条</span><strong>频次、专项与批复要求</strong></div>
                 <div className="form-grid">
-                  <label>风险分类<select className="select" value={draft.riskGrade} onChange={(event) => updateDraft({ riskGrade: event.target.value as Project["riskGrade"] })}>{Object.entries(labelMaps.riskGrade).map(([value, label]) => <option value={value} key={value}>{label}</option>)}</select></label>
+                  <label>风险分类<select className="select" value={draft.riskGrade} onChange={(event) => updateDraft({ riskGrade: event.target.value as Project["riskGrade"], isNpl: ["substandard", "doubtful", "loss"].includes(event.target.value) })}>{Object.entries(labelMaps.riskGrade).map(([value, label]) => <option value={value} key={value}>{label}</option>)}</select></label>
+                  <label className="check-line"><input type="checkbox" checked={draft.isOverdue ?? false} onChange={(event) => updateDraft({ isOverdue: event.target.checked })} />是否逾期</label>
                   <label>行业<select className="select" value={draft.industry} onChange={(event) => updateDraft({ industry: event.target.value as Project["industry"] })}>{Object.entries(labelMaps.industry).map(([value, label]) => <option value={value} key={value}>{label}</option>)}</select></label>
                   <label>医院类型<select className="select" value={draft.hospitalType ?? ""} onChange={(event) => updateDraft({ hospitalType: event.target.value ? event.target.value as Project["hospitalType"] : null })}><option value="">非医院/待维护</option><option value="public_hospital">公立医院</option><option value="private_hospital">民营医院</option></select></label>
                   <label>初始敞口<input className="search" type="number" value={draft.exposureInit} onChange={(event) => updateDraft({ exposureInit: Number(event.target.value) })} /></label>
@@ -6492,6 +6487,9 @@ function TaskResolutionCard({
 }) {
   const [assigneeId, setAssigneeId] = useState(() => assigneeFormValueForTask(task, people));
   const [scheduledDate, setScheduledDate] = useState(task?.scheduledDate ?? "");
+  const [checkType, setCheckType] = useState<Task["checkType"]>(task?.checkType ?? "onsite");
+  const [onsiteCount, setOnsiteCount] = useState(0);
+  const [offsiteCount, setOffsiteCount] = useState(0);
   const [manualReason, setManualReason] = useState("发布前人工确认：本年不安排检查");
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState<{ tone: "success" | "warn" | "error"; text: string } | null>(null);
@@ -6504,9 +6502,18 @@ function TaskResolutionCard({
   useEffect(() => {
     setAssigneeId(assigneeFormValueForTask(task, people));
     setScheduledDate(task?.scheduledDate ?? "");
+    setCheckType(task?.checkType ?? "onsite");
     setManualReason(task?.status === "exempted" ? "发布前人工确认：重新安排检查" : "发布前人工确认：本年不安排检查");
     setEditingPlacedTask(false);
   }, [people, task?.assigneeId, task?.assigneeName, task?.id, task?.scheduledDate, task?.status]);
+
+  useEffect(() => {
+    const projectTasks = task
+      ? run.tasks.filter((item) => item.projectId === task.projectId && item.status !== "exempted")
+      : [];
+    setOnsiteCount(projectTasks.filter((item) => item.checkType === "onsite").length);
+    setOffsiteCount(projectTasks.filter((item) => item.checkType === "offsite").length);
+  }, [run.tasks, task?.id, task?.projectId]);
 
   useEffect(() => {
     setMessage(null);
@@ -6516,11 +6523,17 @@ function TaskResolutionCard({
 
   const assigneeChanged = assigneeId !== (task.assigneeId ?? "");
   const dateChanged = scheduledDate !== (task.scheduledDate ?? "");
+  const checkTypeChanged = checkType !== task.checkType;
+  const projectTasks = run.tasks.filter((item) => item.projectId === task.projectId && item.status !== "exempted");
+  const currentOnsiteCount = projectTasks.filter((item) => item.checkType === "onsite").length;
+  const currentOffsiteCount = projectTasks.filter((item) => item.checkType === "offsite").length;
+  const taskCountChanged = onsiteCount !== currentOnsiteCount || offsiteCount !== currentOffsiteCount;
   const isSkipped = task.status === "exempted";
   const needsManualAction = isManualTask(task);
   const showArrangementEditor = needsManualAction || editingPlacedTask;
   const editState = runEditState(run);
-  const canSave = editState.editable && !isSkipped && showArrangementEditor && (assigneeChanged || dateChanged) && !saving;
+  const canSave = editState.editable && !isSkipped && showArrangementEditor && (assigneeChanged || dateChanged || checkTypeChanged) && !saving;
+  const canSaveTaskCounts = editState.editable && !saving && taskCountChanged && onsiteCount >= 0 && offsiteCount >= 0;
   const defaultArrangeReason = "发布前人工确认：安排检查";
   const skipReason = manualReason.trim() || "发布前人工确认：本年不安排检查";
   const reopenReason = manualReason.trim() || "发布前人工确认：重新安排检查";
@@ -6531,7 +6544,7 @@ function TaskResolutionCard({
       return;
     }
     if (!canSave) {
-      setMessage({ tone: "warn", text: "负责人或开始日期没有变化" });
+      setMessage({ tone: "warn", text: "检查形式、负责人或开始日期没有变化" });
       return;
     }
     setSaving(true);
@@ -6541,6 +6554,12 @@ function TaskResolutionCard({
         await request<SchedulingRun>(`/runs/${run.id}/tasks/${task.id}/override`, {
           method: "POST",
           body: JSON.stringify({ field: "assigneeId", value: assigneeId || null, reason: defaultArrangeReason })
+        });
+      }
+      if (checkTypeChanged) {
+        await request<SchedulingRun>(`/runs/${run.id}/tasks/${task.id}/override`, {
+          method: "POST",
+          body: JSON.stringify({ field: "checkType", value: checkType, reason: "人工调整检查形式" })
         });
       }
       if (dateChanged) {
@@ -6553,6 +6572,38 @@ function TaskResolutionCard({
       setEditingPlacedTask(false);
     } catch (error) {
       setMessage({ tone: "error", text: error instanceof Error ? readableApiError(error.message) : "保存人工确认失败" });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const saveTaskCounts = async () => {
+    if (!editState.editable) {
+      setMessage({ tone: "warn", text: editState.reason });
+      return;
+    }
+    if (!canSaveTaskCounts) {
+      setMessage({ tone: "warn", text: "检查次数没有变化" });
+      return;
+    }
+    setSaving(true);
+    setMessage(null);
+    try {
+      if (onsiteCount !== currentOnsiteCount) {
+        await request<SchedulingRun>(`/runs/${run.id}/projects/${task.projectId}/task-count`, {
+          method: "POST",
+          body: JSON.stringify({ checkType: "onsite", count: onsiteCount, reason: "人工调整现场检查次数" })
+        });
+      }
+      if (offsiteCount !== currentOffsiteCount) {
+        await request<SchedulingRun>(`/runs/${run.id}/projects/${task.projectId}/task-count`, {
+          method: "POST",
+          body: JSON.stringify({ checkType: "offsite", count: offsiteCount, reason: "人工调整非现场检查次数" })
+        });
+      }
+      setMessage({ tone: "success", text: "检查次数已更新，排期任务和审计留痕已刷新" });
+    } catch (error) {
+      setMessage({ tone: "error", text: error instanceof Error ? readableApiError(error.message) : "保存检查次数失败" });
     } finally {
       setSaving(false);
     }
@@ -6614,6 +6665,18 @@ function TaskResolutionCard({
           </div>
           <div className="form-grid compact-form">
             <label>
+              检查形式
+              <select
+                className="select"
+                disabled={!editState.editable}
+                value={checkType}
+                onChange={(event) => setCheckType(event.currentTarget.value as Task["checkType"])}
+              >
+                <option value="onsite">现场检查</option>
+                <option value="offsite">非现场检查</option>
+              </select>
+            </label>
+            <label>
               负责人
               <select
                 className="select"
@@ -6647,8 +6710,42 @@ function TaskResolutionCard({
               <Check size={15} />
               {saving ? "保存中" : "保存人工确认"}
             </button>
-            <button className="button" disabled={!editState.editable || saving} onClick={() => { setAssigneeId(assigneeFormValueForTask(task, people)); setScheduledDate(task.scheduledDate ?? ""); setEditingPlacedTask(false); }} type="button">
+            <button className="button" disabled={!editState.editable || saving} onClick={() => { setAssigneeId(assigneeFormValueForTask(task, people)); setScheduledDate(task.scheduledDate ?? ""); setCheckType(task.checkType); setOnsiteCount(currentOnsiteCount); setOffsiteCount(currentOffsiteCount); setEditingPlacedTask(false); }} type="button">
               取消调整
+            </button>
+          </div>
+          <div className="manual-disposition-box">
+            <div className="decision-head">
+              <span>检查次数</span>
+              <span className="chip">项目级调整</span>
+            </div>
+            <p className="muted small">用于小额外部/协同B、内部/协同A或业务确认后的检查次数调整，保存后会同步矩阵、人员负荷和导出报告。</p>
+            <div className="form-grid compact-form">
+              <label>
+                现场次数
+                <input
+                  className="search"
+                  disabled={!editState.editable}
+                  min={0}
+                  type="number"
+                  value={onsiteCount}
+                  onChange={(event) => setOnsiteCount(Number(event.currentTarget.value))}
+                />
+              </label>
+              <label>
+                非现场次数
+                <input
+                  className="search"
+                  disabled={!editState.editable}
+                  min={0}
+                  type="number"
+                  value={offsiteCount}
+                  onChange={(event) => setOffsiteCount(Number(event.currentTarget.value))}
+                />
+              </label>
+            </div>
+            <button className="button" disabled={!canSaveTaskCounts} onClick={() => void saveTaskCounts()} type="button">
+              保存检查次数
             </button>
           </div>
         </>
@@ -6728,7 +6825,7 @@ function DecisionDrawer({
   const manualTask = tasks.find(isManualTask);
   const allSkipped = tasks.length > 0 && tasks.every((task) => task.status === "exempted");
   const isExcluded = explanations.some((entry) => entry.impact === "excluded");
-  const isDataGapBlock = blockingLog?.ruleHit === "P5" || blockingLog?.ruleHit === "P6";
+  const isDataGapBlock = blockingLog?.ruleHit === "P5";
   const conclusionLabel =
     blockingLog
       ? "规则阻断"

@@ -48,12 +48,12 @@ export const evidenceLibrary: RuleEvidence[] = [
   evidence(
     "EV-CHECK-METHOD",
     citation("第三章 授信后检查操作细则", "第十一条", "授信后检查工作方式", null, "授信后检查可采取现场和非现场检查相结合的方式；非现场检查需要与现场检查时间错开。"),
-    "现场和非现场是两类任务，同项目两类检查需错开安排。"
+    "本次业务反馈确认取消默认非现场检查；系统默认只生成现场检查，非现场仅由用户人工新增。"
   ),
   evidence(
     "EV-OFFSITE-GENERAL",
     citation("第三章 授信后检查操作细则", "第十三条", "全面检查", "非现场检查", "内部客户不做非现场检查强制要求，其他类型客户每年进行一次非现场检查；不良类仅做现场检查要求。"),
-    "非不良的一般客户默认保留年度非现场；不良类客户以现场检查为主。"
+    "该旧口径已被本次业务反馈替换：当前方案不自动生成非现场检查。"
   ),
   evidence(
     "EV-NPL",
@@ -68,12 +68,12 @@ export const evidenceLibrary: RuleEvidence[] = [
   evidence(
     "EV-ENERGY",
     citation("第三章 授信后检查操作细则", "第十三条", "全面检查", "能源环保项目", "能源环保项目符合并网、监管、还款等条件且敞口不超过3亿元，可免除现场检查；大于3亿元每年1次现场。"),
-    "能源环保项目先走专项豁免判断，再进入通用敞口分档。"
+    "能源三项只用于判断是否可自动免现场；字段缺失不阻断导入、冻结和发布。"
   ),
   evidence(
     "EV-HOSPITAL",
-    citation("第三章 授信后检查操作细则", "第十三条", "全面检查", "公立医院类项目", "公立医院项目初始风险敞口大于6000万元，现场检查1次；小于等于6000万元以资产管理部要求为准。"),
-    "公立医院是行业专项规则，大额项目按中期现场检查，小额项目需资产部明确量化口径。"
+    citation("业务反馈", "2026-06-29", "医疗健康项目", null, "医疗健康项目按风险敞口余额5000万元分档：大于5000万元安排1次现场，小于等于5000万元不生成现场任务。"),
+    "医疗健康覆盖公立医院和民营医院，不再沿用公立医院6000万元旧口径。"
   ),
   evidence(
     "EV-GROUP",
@@ -93,12 +93,12 @@ export const evidenceLibrary: RuleEvidence[] = [
   evidence(
     "EV-FACTORING-SCOPE",
     citation("第一章 总则", "第三条", "业务适用范围", null, "本细则所规范的业务范围包括融资租赁、商业保理及其他可能给公司带来信用风险敞口暴露、实质为授信的债权类业务。"),
-    "保理业务在适用范围内，但制度未单列频次，需要资产部补充是否沿用回租口径。"
+    "保理业务继续作为业务类型标签展示，当前频次不再作为独立规则阻断，按客户类型和敞口分档判断。"
   ),
   evidence(
     "EV-RULE-GAP",
     citation("产品架构与工程实现说明书", "红线要求", "待补口径发布前处理", null, "命不中频次规则标记待规则补全，发布前必须处理；待人工事项单独留痕。", implementationDoc),
-    "制度未量化或口径待定时，系统必须显式阻断正式发布。"
+    "当前制度替换后，仅集团存量等必要字段缺失阻断发布；用户自行配置事项作为待办留痕。"
   )
 ];
 
@@ -141,9 +141,9 @@ const groups: Array<Omit<BusinessRuleOrder, "items"> & { itemIds: string[] }> = 
   {
     id: "G2",
     title: "特殊要求优先处理",
-    description: "批复、预警、资产部负责人酌情增减等事项优先进入人工或专项处理。",
+    description: "逾期、不良、预警、资产部负责人酌情增减等事项优先进入专项或人工处理。",
     order: 2,
-    itemIds: ["R1", "P7"]
+    itemIds: ["R1", "R0", "P7"]
   },
   {
     id: "G3",
@@ -162,23 +162,23 @@ const groups: Array<Omit<BusinessRuleOrder, "items"> & { itemIds: string[] }> = 
   {
     id: "G5",
     title: "行业与集团专项",
-    description: "能源环保、公立医院、集团客户等专项口径优先于通用敞口分档。",
+    description: "能源环保、医疗健康、集团客户等专项口径优先于通用敞口分档。",
     order: 5,
-    itemIds: ["R5", "R6", "R7", "P2", "P3", "R8", "R9", "P5", "R13", "R14", "P6", "P4"]
+    itemIds: ["R5", "R6", "R7", "P5", "R13", "R8", "R9"]
   },
   {
     id: "G6",
     title: "外部及协同B敞口分档",
     description: "普通外部客户和协同B客户按计划时剩余风险敞口余额分档。",
     order: 6,
-    itemIds: ["R10", "R11", "R12", "P1"]
+    itemIds: ["R10", "R11", "R12", "R15"]
   },
   {
     id: "G7",
     title: "制度未量化口径",
-    description: "制度写明由资产管理部要求确定、或样表出现但制度未单列的情形，进入待规则补全。",
+    description: "制度写明由用户自行配置或部门确认的事项，进入待人工处理，不阻断规则发布。",
     order: 7,
-    itemIds: ["P1", "P2", "P3", "P4", "P5", "P6", "P7"]
+    itemIds: ["R1", "R3", "R4", "R15", "P7"]
   }
 ];
 
@@ -187,27 +187,23 @@ const items = [
   rule(20, "G1", "IN-2", "当年度结清项目免检", "项目当年度已经结清。", "免除后续检查要求。", ["EV-IN-SCOPE"], "exclude", "can_publish", "exclude"),
   rule(30, "G1", "IN-3", "当年新增短期限项目免检", "当年新增且项目期限不超过1年，且无公司特殊要求。", "免除本期授信后检查。", ["EV-IN-SCOPE"], "exclude", "can_publish", "exclude"),
   rule(40, "G1", "IN-5", "一般风险业务进入检查池", "风险授信敞口大于0，且未命中免检情形。", "继续进入频次判断。", ["EV-IN-SCOPE", "EV-PLAN-CYCLE"], "covered", "can_publish", "frequency"),
-  rule(50, "G2", "R1", "预警客户按处理方案安排", "客户出现预警信号。", "按预警信号处理方案及时安排现场或非现场检查，次数需人工确认。", ["EV-INTERNAL-COLLABA-WARNING"], "manual", "manual_needed", "method_manual"),
-  rule(60, "G2", "P7", "资产部负责人酌情增减", "资产部负责人要求按项目风险或进度增减检查次数。", "走人工覆写并保留操作依据，默认不自动量化。", ["EV-MANUAL-INCREASE", "EV-RULE-GAP"], "rule_gap", "blocks_publish", "publish_block"),
-  rule(70, "G3", "R2", "不良类客户现场优先", "五级分类为次级、可疑、损失。", "年度不少于2次现场检查，不再安排普通非现场检查。", ["EV-NPL"], "covered", "can_publish", "frequency", ["capability", "maintainer", "load_balance"]),
-  rule(80, "G4", "R3", "内部客户不强制", "客户类型为集团内部客户。", "原则上不强制现场/非现场，重点监控股权、控制权变化，需人工确认。", ["EV-INTERNAL-COLLABA-WARNING", "EV-OFFSITE-GENERAL"], "manual", "manual_needed", "method_manual"),
-  rule(90, "G4", "R4", "协同A客户现场不要求", "客户类型为协同A。", "现场检查不做要求，保留每年1次非现场检查。", ["EV-INTERNAL-COLLABA-WARNING", "EV-OFFSITE-GENERAL"], "covered", "can_publish", "frequency"),
-  rule(100, "G5", "R5", "能源环保满足条件免现场", "能源环保项目，敞口不超过3亿元，且满足并网、监管、还款等豁免条件。", "免除现场检查，保留每年1次非现场检查。", ["EV-ENERGY", "EV-OFFSITE-GENERAL"], "covered", "can_publish", "frequency"),
-  rule(110, "G5", "R6", "能源环保大额项目每年现场", "能源环保项目，风险敞口余额大于3亿元。", "每年1次现场检查，并安排每年1次非现场检查。", ["EV-ENERGY", "EV-OFFSITE-GENERAL"], "covered", "can_publish", "frequency"),
-  rule(120, "G5", "R7", "公立医院大额项目中期现场", "公立医院项目，初始风险敞口余额大于6000万元。", "项目中期安排1次现场检查，并安排每年1次非现场检查。", ["EV-HOSPITAL", "EV-OFFSITE-GENERAL"], "covered", "can_publish", "frequency"),
-  rule(130, "G5", "P2", "公立医院小额项目待资产部明确", "公立医院项目，初始风险敞口余额小于等于6000万元。", "制度写明以资产管理部要求为准，当前系统未配置量化次数。", ["EV-HOSPITAL", "EV-RULE-GAP"], "rule_gap", "blocks_publish", "publish_block"),
-  rule(140, "G5", "P3", "民营医院项目待明确", "医院类型为民营医院。", "制度未单列民营医院频次口径，需资产部补充规则。", ["EV-HOSPITAL", "EV-RULE-GAP"], "rule_gap", "blocks_publish", "publish_block"),
-  rule(150, "G5", "R8", "集团客户存量大于3每年两次", "符合集团合并管理，且旗下存量客户数大于3。", "每年2次现场检查，并补充非现场检查安排。", ["EV-GROUP", "EV-OFFSITE-GENERAL"], "covered", "can_publish", "frequency", ["ownership_group", "ownership_project", "capability", "maintainer", "load_balance"]),
-  rule(160, "G5", "R9", "集团客户存量不超过3每年一次", "符合集团合并管理，且旗下存量客户数为2至3。", "每年1次现场检查，并补充非现场检查安排。", ["EV-GROUP", "EV-OFFSITE-GENERAL"], "covered", "can_publish", "frequency", ["ownership_group", "ownership_project", "capability", "maintainer", "load_balance"]),
+  rule(50, "G2", "R1", "预警客户按处理方案安排", "客户出现预警信号。", "不默认生成固定检查任务，由部门确认是否安排检查。", ["EV-INTERNAL-COLLABA-WARNING"], "manual", "manual_needed", "method_manual"),
+  rule(55, "G2", "R0", "逾期项目现场优先", "是否逾期字段为是。", "年度安排2次现场检查，不安排非现场检查。", ["EV-NPL"], "covered", "can_publish", "frequency", ["maintainer", "ownership_group", "healthcare_default", "direct_default", "capability", "load_balance"]),
+  rule(60, "G2", "P7", "资产部负责人酌情增减", "资产部负责人要求按项目风险或进度增减检查次数。", "走人工配置并保留操作依据，不阻断发布。", ["EV-MANUAL-INCREASE"], "manual", "manual_needed", "method_manual"),
+  rule(70, "G3", "R2", "不良类客户现场优先", "五级分类为次级、可疑、损失。", "年度不少于2次现场检查，不安排非现场检查。", ["EV-NPL"], "covered", "can_publish", "frequency", ["maintainer", "ownership_group", "capability", "load_balance"]),
+  rule(80, "G4", "R3", "内部客户部门确认", "客户类型为集团内部客户。", "不默认生成检查任务，进入部门确认是否检查的待办。", ["EV-INTERNAL-COLLABA-WARNING"], "manual", "manual_needed", "method_manual"),
+  rule(90, "G4", "R4", "协同A客户部门确认", "客户类型为协同A。", "不默认生成检查任务，进入部门确认是否检查的待办。", ["EV-INTERNAL-COLLABA-WARNING"], "manual", "manual_needed", "method_manual"),
+  rule(100, "G5", "R5", "能源环保满足条件免现场", "能源环保项目，敞口不超过3亿元，且满足并网、账户监管或实时监控、近三年还款正常。", "免除现场检查；能源三项缺失只提示，不阻断发布。", ["EV-ENERGY"], "covered", "can_publish", "frequency"),
+  rule(110, "G5", "R6", "医疗健康小额项目", "医疗健康项目，风险敞口余额小于等于5000万元。", "不生成现场检查任务。", ["EV-HOSPITAL"], "covered", "can_publish", "frequency", ["maintainer", "ownership_group", "healthcare_default", "direct_default", "load_balance"]),
+  rule(120, "G5", "R7", "医疗健康大额项目", "医疗健康项目，风险敞口余额大于5000万元。", "年度安排1次现场检查，不安排非现场检查。", ["EV-HOSPITAL"], "covered", "can_publish", "frequency", ["maintainer", "ownership_group", "healthcare_default", "direct_default", "load_balance"]),
+  rule(150, "G5", "R8", "集团客户存量大于3每年两次", "客户类型为集团，且旗下存量客户数大于3。", "每年2次现场检查，不安排非现场检查。", ["EV-GROUP"], "covered", "can_publish", "frequency", ["maintainer", "ownership_group", "capability", "load_balance"]),
+  rule(160, "G5", "R9", "集团客户存量不超过3每年一次", "客户类型为集团，且旗下存量客户数不超过3。", "每年1次现场检查，不安排非现场检查。", ["EV-GROUP"], "covered", "can_publish", "frequency", ["maintainer", "ownership_group", "capability", "load_balance"]),
   rule(170, "G5", "P5", "集团存量数据待补齐", "检查对象为集团客户，但 member_count（旗下我司存量客户数）字段缺失。", "制度已有频次口径；需补齐集团旗下存量客户数后自动计算。", ["EV-GROUP", "EV-RULE-GAP"], "rule_gap", "blocks_publish", "publish_block", ["ownership_group", "load_balance"]),
-  rule(180, "G5", "R13", "担保人/母公司旗下存量大于3每年两次", "检查对象为担保人、实控人或母公司，且旗下存量客户数大于3。", "每年2次现场检查，并补充非现场检查安排。", ["EV-GROUP", "EV-OFFSITE-GENERAL"], "covered", "can_publish", "frequency", ["ownership_group", "ownership_project", "capability", "maintainer", "load_balance"]),
-  rule(185, "G5", "R14", "担保人/母公司旗下存量不超过3每年一次", "检查对象为担保人、实控人或母公司，且旗下存量客户数不超过3。", "每年1次现场检查，并补充非现场检查安排。", ["EV-GROUP", "EV-OFFSITE-GENERAL"], "covered", "can_publish", "frequency", ["ownership_group", "ownership_project", "capability", "maintainer", "load_balance"]),
-  rule(188, "G5", "P6", "担保人/母公司存量数据待补齐", "检查对象为担保人、实控人或母公司，但旗下存量客户数字段缺失。", "制度已有频次口径；需补齐旗下存量客户数后自动计算。", ["EV-GROUP", "EV-RULE-GAP"], "rule_gap", "blocks_publish", "publish_block"),
-  rule(190, "G5", "P4", "保理业务频次待明确", "业务类型为商业保理。", "制度纳入适用范围，但未单列频次；需明确是否沿用回租口径。", ["EV-FACTORING-SCOPE", "EV-RULE-GAP"], "rule_gap", "blocks_publish", "publish_block"),
-  rule(200, "G6", "R10", "外部/协同B大额敞口检查", "外部或协同B客户，风险敞口余额大于3亿元。", "每半年1次现场检查，全年2次；同时每年1次非现场检查。", ["EV-EXTERNAL-TIERS", "EV-OFFSITE-GENERAL"], "covered", "can_publish", "frequency"),
-  rule(210, "G6", "R11", "外部/协同B中额敞口检查", "外部或协同B客户，风险敞口余额大于1亿元且不超过3亿元。", "每年1次现场检查，并安排每年1次非现场检查。", ["EV-EXTERNAL-TIERS", "EV-OFFSITE-GENERAL"], "covered", "can_publish", "frequency"),
-  rule(220, "G6", "R12", "外部/协同B较小敞口检查", "外部或协同B客户，风险敞口余额大于3000万元且不超过1亿元。", "每两年1次现场检查，并安排每年1次非现场检查。", ["EV-EXTERNAL-TIERS", "EV-OFFSITE-GENERAL"], "covered", "can_publish", "frequency"),
-  rule(230, "G6", "P1", "外部/协同B小额敞口待资产部明确", "外部或协同B客户，风险敞口余额小于等于3000万元。", "制度写明以资产管理部要求为准，当前系统未配置量化次数。", ["EV-EXTERNAL-TIERS", "EV-RULE-GAP"], "rule_gap", "blocks_publish", "publish_block")
+  rule(180, "G5", "R13", "集团客户小存量大敞口每年两次", "客户类型为集团，旗下存量客户数不超过3，但风险敞口余额大于10亿元。", "每年2次现场检查，不安排非现场检查。", ["EV-GROUP"], "covered", "can_publish", "frequency", ["maintainer", "ownership_group", "capability", "load_balance"]),
+  rule(200, "G6", "R10", "外部/协同B大额敞口检查", "外部或协同B客户，风险敞口余额大于3亿元。", "全年2次现场检查，不安排非现场检查。", ["EV-EXTERNAL-TIERS"], "covered", "can_publish", "frequency", ["maintainer", "ownership_group", "healthcare_default", "direct_default", "capability", "load_balance"]),
+  rule(210, "G6", "R11", "外部/协同B中额敞口检查", "外部或协同B客户，风险敞口余额大于1亿元且不超过3亿元。", "每年1次现场检查，不安排非现场检查。", ["EV-EXTERNAL-TIERS"], "covered", "can_publish", "frequency", ["maintainer", "ownership_group", "healthcare_default", "direct_default", "capability", "load_balance"]),
+  rule(220, "G6", "R12", "外部/协同B较小敞口检查", "外部或协同B客户，风险敞口余额大于3000万元且不超过1亿元。", "每年1次现场检查，不安排非现场检查。", ["EV-EXTERNAL-TIERS"], "covered", "can_publish", "frequency", ["maintainer", "ownership_group", "healthcare_default", "direct_default", "capability", "load_balance"]),
+  rule(230, "G6", "R15", "外部/协同B小额人工配置", "外部或协同B客户，风险敞口余额小于等于3000万元。", "由用户自行配置本年是否检查、检查类型、次数和负责人。", ["EV-EXTERNAL-TIERS", "EV-MANUAL-INCREASE"], "manual", "manual_needed", "method_manual", ["maintainer", "ownership_group", "healthcare_default", "direct_default", "capability", "load_balance"])
 ] satisfies BusinessRuleItem[];
 
 const byId = new Map(items.map((item) => [item.technicalRuleId, item]));

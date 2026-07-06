@@ -64,10 +64,22 @@ export const defaultRuleSet: RuleSet = {
       name: "风险预警项目",
       when: { field: "isWarning", op: "=", value: true },
       then: {
-        onsite: { special: "manual_warning_plan", note: "按预警方案" },
-        offsite: { special: "manual_warning_plan", note: "按预警方案" }
+        onsite: { special: "manual_warning_plan", note: "按预警方案由部门确认是否安排" },
+        offsite: { count: 0, period: "year" }
       },
       source: "实施细则 §3 现场检查(三)"
+    }),
+    rule({
+      id: "R0",
+      group: "frequency",
+      priority: 8,
+      name: "逾期项目",
+      when: { field: "isOverdue", op: "=", value: true },
+      then: {
+        onsite: { count: 2, period: "year" },
+        offsite: { count: 0, period: "year" }
+      },
+      source: "业务反馈 2026-06-29 逾期项目每年2次现场检查"
     }),
     rule({
       id: "R2",
@@ -88,10 +100,10 @@ export const defaultRuleSet: RuleSet = {
       name: "内部客户",
       when: { field: "customerType", op: "=", value: "internal" },
       then: {
-        onsite: { special: "not_mandatory", note: "不强制，待人工确认" },
-        offsite: { special: "not_mandatory", note: "不强制，待人工确认" }
+        onsite: { special: "not_mandatory", note: "内部项目无强制检查要求，由部门确认是否安排" },
+        offsite: { count: 0, period: "year" }
       },
-      source: "实施细则 §3 集团内部"
+      source: "业务反馈 2026-06-29 内部项目部门确认"
     }),
     rule({
       id: "R4",
@@ -100,10 +112,10 @@ export const defaultRuleSet: RuleSet = {
       name: "协同A客户",
       when: { field: "customerType", op: "=", value: "collab_a" },
       then: {
-        onsite: { count: 0, period: "year" },
-        offsite: { count: 1, period: "year" }
+        onsite: { special: "not_mandatory", note: "协同A无强制检查要求，由部门确认是否安排" },
+        offsite: { count: 0, period: "year" }
       },
-      source: "实施细则 §3 现场检查(3)"
+      source: "业务反馈 2026-06-29 协同A部门确认"
     }),
     rule({
       id: "R5",
@@ -126,65 +138,95 @@ export const defaultRuleSet: RuleSet = {
       },
       then: {
         onsite: { count: 0, period: "year" },
-        offsite: { count: 1, period: "year" }
+        offsite: { count: 0, period: "year" }
       },
-      source: "实施细则 §3 全面检查(1)"
-    }),
-    rule({
-      id: "R6",
-      group: "frequency",
-      priority: 60,
-      name: "能源环保>3亿",
-      when: {
-        all: [
-          { field: "industry", op: "=", value: "energy" },
-          { field: "exposureBalance", op: ">", value: 300_000_000 }
-        ]
-      },
-      then: {
-        onsite: { count: 1, period: "year" },
-        offsite: { count: 1, period: "year" }
-      },
-      source: "实施细则 §3 全面检查(1)"
+      source: "业务反馈 2026-06-29 能源三项仅用于免现场判断"
     }),
     rule({
       id: "R7",
       group: "frequency",
       priority: 70,
-      name: "公立医院初始敞口>6000万",
+      name: "医疗健康敞口>5000万",
       when: {
         all: [
-          { field: "hospitalType", op: "=", value: "public_hospital" },
-          { field: "exposureInit", op: ">", value: 60_000_000 }
+          { field: "industry", op: "=", value: "healthcare" },
+          { field: "exposureBalance", op: ">", value: 50_000_000 }
         ]
       },
       then: {
-        onsite: { count: 1, period: "year", note: "项目中期" },
-        offsite: { count: 1, period: "year" }
+        onsite: { count: 1, period: "year" },
+        offsite: { count: 0, period: "year" }
       },
-      source: "实施细则 §3 全面检查(2)"
+      source: "业务反馈 2026-06-29 医疗健康分档"
     }),
     rule({
-      id: "R8",
+      id: "R6",
       group: "frequency",
-      priority: 80,
-      name: "集团合并管理且存量>3",
+      priority: 75,
+      name: "医疗健康敞口≤5000万",
       when: {
         all: [
-          { field: "groupMemberCount", op: ">", value: 3 },
-          {
-            any: [
-              { field: "groupId", op: "not_null" },
-              { field: "partyType", op: "=", value: "group" }
-            ]
-          }
+          { field: "industry", op: "=", value: "healthcare" },
+          { field: "exposureBalance", op: "<=", value: 50_000_000 }
+        ]
+      },
+      then: {
+        onsite: { count: 0, period: "year" },
+        offsite: { count: 0, period: "year" }
+      },
+      source: "业务反馈 2026-06-29 医疗健康分档"
+    }),
+    rule({
+      id: "P5",
+      group: "frequency",
+      priority: 78,
+      name: "集团存量数据待补齐",
+      when: {
+        all: [
+          { field: "partyType", op: "=", value: "group" },
+          { field: "industry", op: "!=", value: "energy" },
+          { field: "industry", op: "!=", value: "healthcare" },
+          { field: "customerType", op: "not_in", value: ["internal", "collab_a"] },
+          { field: "groupMemberCount", op: "is_null" }
+        ]
+      },
+      then: { gap: true, reason: "集团检查对象缺少 member_count（旗下我司存量客户数）" },
+      source: "待业务确认 P5"
+    }),
+    rule({
+      id: "R13",
+      group: "frequency",
+      priority: 80,
+      name: "集团存量≤3且敞口>10亿",
+      when: {
+        all: [
+          { field: "partyType", op: "=", value: "group" },
+          { field: "groupMemberCount", op: "<=", value: 3 },
+          { field: "exposureBalance", op: ">", value: 1_000_000_000 }
         ]
       },
       then: {
         onsite: { count: 2, period: "year" },
-        offsite: { count: 1, period: "year", note: "集团合并管理默认补 1 次非现场" }
+        offsite: { count: 0, period: "year" }
       },
-      source: "实施细则 §3 集团客户"
+      source: "业务反馈 2026-06-29 集团客户"
+    }),
+    rule({
+      id: "R8",
+      group: "frequency",
+      priority: 82,
+      name: "集团合并管理且存量>3",
+      when: {
+        all: [
+          { field: "groupMemberCount", op: ">", value: 3 },
+          { field: "partyType", op: "=", value: "group" }
+        ]
+      },
+      then: {
+        onsite: { count: 2, period: "year" },
+        offsite: { count: 0, period: "year" }
+      },
+      source: "业务反馈 2026-06-29 集团客户"
     }),
     rule({
       id: "R9",
@@ -193,20 +235,15 @@ export const defaultRuleSet: RuleSet = {
       name: "集团合并管理且存量≤3",
       when: {
         all: [
-          { field: "groupMemberCount", op: "between", value: [2, 3] },
-          {
-            any: [
-              { field: "groupId", op: "not_null" },
-              { field: "partyType", op: "=", value: "group" }
-            ]
-          }
+          { field: "groupMemberCount", op: "<=", value: 3 },
+          { field: "partyType", op: "=", value: "group" }
         ]
       },
       then: {
         onsite: { count: 1, period: "year" },
-        offsite: { count: 1, period: "year", note: "集团合并管理默认补 1 次非现场" }
+        offsite: { count: 0, period: "year" }
       },
-      source: "实施细则 §3 集团客户"
+      source: "业务反馈 2026-06-29 集团客户"
     }),
     rule({
       id: "R10",
@@ -221,9 +258,9 @@ export const defaultRuleSet: RuleSet = {
       },
       then: {
         onsite: { count: 2, period: "year" },
-        offsite: { count: 1, period: "year" }
+        offsite: { count: 0, period: "year" }
       },
-      source: "实施细则 §3 敞口分档"
+      source: "业务反馈 2026-06-29 外部/协同B敞口分档"
     }),
     rule({
       id: "R11",
@@ -239,9 +276,9 @@ export const defaultRuleSet: RuleSet = {
       },
       then: {
         onsite: { count: 1, period: "year" },
-        offsite: { count: 1, period: "year" }
+        offsite: { count: 0, period: "year" }
       },
-      source: "实施细则 §3 敞口分档"
+      source: "业务反馈 2026-06-29 外部/协同B敞口分档"
     }),
     rule({
       id: "R12",
@@ -256,118 +293,27 @@ export const defaultRuleSet: RuleSet = {
         ]
       },
       then: {
-        onsite: { count: 1, period: "two_years" },
-        offsite: { count: 1, period: "year" }
+        onsite: { count: 1, period: "year" },
+        offsite: { count: 0, period: "year" }
       },
-      source: "实施细则 §3 敞口分档"
+      source: "业务反馈 2026-06-29 外部/协同B敞口分档"
     }),
     rule({
-      id: "P1",
+      id: "R15",
       group: "frequency",
       priority: 130,
-      name: "外部/协同B敞口≤3000万待补全",
+      name: "外部/协同B敞口≤3000万人工配置",
       when: {
         all: [
           { field: "customerType", op: "in", value: ["external", "collab_b"] },
           { field: "exposureBalance", op: "<=", value: 30_000_000 }
         ]
       },
-      then: { gap: true, reason: "外部/协同B 且敞口≤3000万，资产部频次口径待补全" },
-      source: "待业务确认 P1"
-    }),
-    rule({
-      id: "P2",
-      group: "frequency",
-      priority: 75,
-      name: "公立医院≤6000万待补全",
-      when: {
-        all: [
-          { field: "hospitalType", op: "=", value: "public_hospital" },
-          { field: "exposureInit", op: "<=", value: 60_000_000 }
-        ]
-      },
-      then: { gap: true, reason: "公立医院初始敞口≤6000万，频次口径待补全" },
-      source: "待业务确认 P2"
-    }),
-    rule({
-      id: "P3",
-      group: "frequency",
-      priority: 76,
-      name: "民营医院待补全",
-      when: { field: "hospitalType", op: "=", value: "private_hospital" },
-      then: { gap: true, reason: "民营医院频次口径待补全" },
-      source: "待业务确认 P3"
-    }),
-    rule({
-      id: "P4",
-      group: "frequency",
-      priority: 77,
-      name: "保理业务待补全",
-      when: { field: "bizType", op: "=", value: "factoring" },
-      then: { gap: true, reason: "保理业务频次口径待补全" },
-      source: "待业务确认 P4"
-    }),
-    rule({
-      id: "P5",
-      group: "frequency",
-      priority: 78,
-      name: "集团存量数据待补齐",
-      when: {
-        all: [
-          { field: "partyType", op: "=", value: "group" },
-          { field: "groupMemberCount", op: "is_null" }
-        ]
-      },
-      then: { gap: true, reason: "集团检查对象缺少 member_count（旗下我司存量客户数）" },
-      source: "待业务确认 P5"
-    }),
-    rule({
-      id: "P6",
-      group: "frequency",
-      priority: 79,
-      name: "担保人/母公司存量数据待补齐",
-      when: {
-        all: [
-          { field: "partyType", op: "=", value: "guarantor" },
-          { field: "relatedPartyStockCount", op: "is_null" }
-        ]
-      },
-      then: { gap: true, reason: "担保人/母公司旗下存量客户数字段缺失" },
-      source: "待业务确认 P6"
-    }),
-    rule({
-      id: "R13",
-      group: "frequency",
-      priority: 80,
-      name: "担保人/母公司旗下存量>3",
-      when: {
-        all: [
-          { field: "partyType", op: "=", value: "guarantor" },
-          { field: "relatedPartyStockCount", op: ">", value: 3 }
-        ]
-      },
       then: {
-        onsite: { count: 2, period: "year" },
-        offsite: { count: 1, period: "year", note: "担保人/母公司口径默认补 1 次非现场" }
+        onsite: { special: "asset_department_decides", note: "外部/协同B小额项目由用户自行配置检查次数" },
+        offsite: { count: 0, period: "year" }
       },
-      source: "实施细则 §3 担保人/实控人/母公司"
-    }),
-    rule({
-      id: "R14",
-      group: "frequency",
-      priority: 81,
-      name: "担保人/母公司旗下存量≤3",
-      when: {
-        all: [
-          { field: "partyType", op: "=", value: "guarantor" },
-          { field: "relatedPartyStockCount", op: "<=", value: 3 }
-        ]
-      },
-      then: {
-        onsite: { count: 1, period: "year" },
-        offsite: { count: 1, period: "year", note: "担保人/母公司口径默认补 1 次非现场" }
-      },
-      source: "实施细则 §3 担保人/实控人/母公司"
+      source: "业务反馈 2026-06-29 小额项目人工配置"
     }),
     rule({
       id: "P7",
@@ -375,7 +321,10 @@ export const defaultRuleSet: RuleSet = {
       priority: 5,
       name: "资产部酌情增减待覆写",
       when: { field: "manualFrequencyRequested", op: "=", value: true },
-      then: { gap: true, reason: "资产部负责人酌情增减次数，默认需人工覆写留痕" },
+      then: {
+        onsite: { special: "asset_department_decides", note: "资产部负责人酌情增减次数，由用户自行配置" },
+        offsite: { count: 0, period: "year" }
+      },
       source: "待业务确认 P7"
     })
   ]

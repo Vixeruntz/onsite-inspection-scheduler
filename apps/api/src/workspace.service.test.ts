@@ -90,7 +90,7 @@ describe("WorkspaceService energy exemption bulk update", () => {
     expect(project?.tagIds?.length).toBeGreaterThan(0);
     expect(frequencyLog?.ruleHit).toBe("R5");
     expect(tasks.filter((task) => task.checkType === "onsite")).toHaveLength(0);
-    expect(tasks.filter((task) => task.checkType === "offsite")).toHaveLength(1);
+    expect(tasks.filter((task) => task.checkType === "offsite")).toHaveLength(0);
     expect(summary.planningYear.activeSnapshotId).toBeNull();
   });
 

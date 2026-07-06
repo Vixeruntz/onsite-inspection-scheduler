@@ -27,13 +27,14 @@ const person = (
 });
 
 export const assetPeople: Person[] = [
-  person("asset-001", "徐珺", ["asset5", "asset7", "all26"]),
-  person("asset-002", "姚浩", ["asset5", "asset7", "all26"]),
-  person("asset-003", "杨天荣", ["asset5", "asset7", "all26"]),
-  person("asset-004", "林凡", ["asset5", "asset7", "all26"], ["问题项目专员"]),
-  person("asset-005", "巫俊乐", ["asset5", "asset7", "all26"], ["直租专员"]),
-  person("asset-006", "新增经理A", ["asset7", "all26"], [], "2026-07-01"),
-  person("asset-007", "新增经理B", ["asset7", "all26"], [], "2026-07-01")
+  person("asset-001", "徐珺", ["asset5", "asset7", "all26"], ["大湾区金融部客户检查"]),
+  person("asset-002", "姚浩", ["asset5", "asset7", "all26"], ["直租专员"]),
+  person("asset-003", "杨天荣", ["asset5", "asset7", "all26"], ["北京分公司客户检查"]),
+  person("asset-004", "林凡", ["asset5", "asset7", "all26"], ["问题项目专员", "上海分公司客户检查"]),
+  person("asset-005", "巫俊乐", ["asset5", "asset7", "all26"], ["直租专员", "绿色金融部客户检查"]),
+  person("asset-006", "新增经理A", ["asset7", "all26"], ["成都办事处客户检查"], "2026-07-01"),
+  person("asset-007", "新增经理B", ["asset7", "all26"], ["浙江办事处客户检查"], "2026-07-01"),
+  person("asset-008", "严浩", ["asset5", "asset7", "all26"], ["医院项目检查能力"])
 ];
 
 export const buildPeopleFromProjects = (projects: Project[]) => {
@@ -82,10 +83,11 @@ export type PickAssigneeResult = {
 };
 
 const defaultAssignmentPriority: AssignmentPriorityKey[] = [
-  "ownership_project",
-  "ownership_group",
-  "capability",
   "maintainer",
+  "ownership_group",
+  "healthcare_default",
+  "direct_default",
+  "capability",
   "load_balance"
 ];
 
@@ -95,7 +97,8 @@ export const pickAssignee = (
   mode: AssigneePoolMode,
   onsiteLoad: Map<string, number>,
   priority: AssignmentPriorityKey[] = defaultAssignmentPriority,
-  forceOwnershipMatch = false
+  forceOwnershipMatch = false,
+  groupMaintainer: Person | null = null
 ): PickAssigneeResult => {
   if (project.dept.includes("上海")) {
     return {
@@ -112,6 +115,11 @@ export const pickAssignee = (
     const ids = [project.onsiteMaintainerId, project.offsiteMaintainerId].filter((id): id is string => Boolean(id));
     return ids.map((id) => pool.find((person) => person.id === id)).find((person): person is Person => Boolean(person));
   };
+  const findMaintainerByName = () => {
+    const maintainerName = project.onsiteMaintainerName ?? project.offsiteMaintainerName;
+    return maintainerName ? byName.get(maintainerName) ?? null : null;
+  };
+  const findNamedPerson = (name: string) => byName.get(name) ?? null;
 
   const sortedByLoad = () => [...pool].sort((a, b) => {
     const loadDiff = (onsiteLoad.get(a.id) ?? 0) - (onsiteLoad.get(b.id) ?? 0);
@@ -128,6 +136,7 @@ export const pickAssignee = (
     if (item === "ownership_group") {
       const owner = project.groupId ? pool.find((person) => person.longTermGroupIds.includes(project.groupId!)) : null;
       if (owner) return { person: owner, basis: "A-1 长期负责集团", alternatives: pool.slice(0, 3) };
+      if (groupMaintainer) return { person: groupMaintainer, basis: "A-1 同集团原维护人", alternatives: pool.slice(0, 3) };
       if (forceOwnership && project.groupId) {
         return {
           person: null,
@@ -136,6 +145,14 @@ export const pickAssignee = (
           requiresManual: true
         };
       }
+    }
+    if (item === "healthcare_default" && project.industry === "healthcare") {
+      const owner = findNamedPerson("严浩");
+      if (owner) return { person: owner, basis: "A-2 新增医疗健康默认严浩", alternatives: pool.slice(0, 3) };
+    }
+    if (item === "direct_default" && project.bizType === "direct_lease") {
+      const owner = findNamedPerson("姚浩");
+      if (owner) return { person: owner, basis: "A-2 新增直租默认姚浩", alternatives: pool.slice(0, 3) };
     }
     if (item === "capability") {
       if (project.bizType === "direct_lease") {
@@ -149,11 +166,9 @@ export const pickAssignee = (
     }
     if (item === "maintainer") {
       const maintainerById = findByMaintainerId();
-      if (maintainerById) return { person: maintainerById, basis: "A-3 历史维护人", alternatives: pool.slice(0, 3) };
-      const maintainerName = project.onsiteMaintainerName ?? project.offsiteMaintainerName;
-      if (mode === "sampleMaintainers" && maintainerName && byName.has(maintainerName)) {
-        return { person: byName.get(maintainerName)!, basis: "A-3 沿用样表维护人", alternatives: pool.slice(0, 3) };
-      }
+      if (maintainerById) return { person: maintainerById, basis: "A-3 Excel原维护人", alternatives: pool.slice(0, 3) };
+      const maintainerByName = findMaintainerByName();
+      if (maintainerByName) return { person: maintainerByName, basis: "A-3 Excel原维护人", alternatives: pool.slice(0, 3) };
     }
     if (item === "load_balance") {
       const loadSorted = sortedByLoad();

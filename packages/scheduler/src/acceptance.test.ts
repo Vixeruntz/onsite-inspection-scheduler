@@ -4,12 +4,10 @@ import { createAcceptanceFixture } from "./acceptance-fixtures.js";
 import { china2026HolidayCalendar, isCompleteWorkWeek } from "./calendar.js";
 import { createDecisionExplanations } from "./decision-explanations.js";
 import { createIssueBoard } from "./issue-board.js";
-import { applyRuleDecisionDrafts, createRuleDecisionDraft } from "./rule-drafts.js";
 import { generateRuleSuggestions } from "./rule-suggestions.js";
 import { defaultRuleSet } from "./rulesets.js";
-import { generateRun, overrideDecision } from "./scheduler.js";
+import { adjustProjectTaskCount, generateRun, overrideDecision } from "./scheduler.js";
 import { createTagCoverageSummary } from "./tag-coverage.js";
-import { syncProjectTags } from "./tags.js";
 
 const now = "2026-05-29T08:00:00.000Z";
 const period = { year: 2026, scope: "full_year" as const };
@@ -52,33 +50,34 @@ const expectRule = (run: SchedulingRun, projectId: string, ruleId: string) => {
 };
 
 describe("acceptance matrix: project-person-rule-schedule", () => {
-  it("covers the 24 business project scenarios with expected rules and task outputs", () => {
+  it("covers the 25 business project scenarios with expected rules and task outputs", () => {
     const { run } = createRun();
     const expected = [
       { id: "T01", scope: "IN-1", rule: null, onsite: 0, offsite: 0 },
       { id: "T02", scope: "IN-2", rule: null, onsite: 0, offsite: 0 },
       { id: "T03", scope: "IN-3", rule: null, onsite: 0, offsite: 0 },
-      { id: "T04", scope: "IN-5", rule: "R10", onsite: 2, offsite: 1 },
-      { id: "T05", scope: "IN-5", rule: "R11", onsite: 1, offsite: 1 },
-      { id: "T06", scope: "IN-5", rule: "R12", onsite: 1, offsite: 1 },
-      { id: "T07", scope: "IN-5", rule: "P1", onsite: 0, offsite: 0 },
+      { id: "T04", scope: "IN-5", rule: "R10", onsite: 2, offsite: 0 },
+      { id: "T05", scope: "IN-5", rule: "R11", onsite: 1, offsite: 0 },
+      { id: "T06", scope: "IN-5", rule: "R12", onsite: 1, offsite: 0 },
+      { id: "T07", scope: "IN-5", rule: "R15", onsite: 1, offsite: 0 },
       { id: "T08", scope: "IN-5", rule: "R3", onsite: 1, offsite: 0 },
-      { id: "T09", scope: "IN-5", rule: "R4", onsite: 0, offsite: 1 },
-      { id: "T10", scope: "IN-5", rule: "R5", onsite: 0, offsite: 1 },
-      { id: "T11", scope: "IN-5", rule: "R6", onsite: 1, offsite: 1 },
-      { id: "T12", scope: "IN-5", rule: "R7", onsite: 1, offsite: 1 },
-      { id: "T13", scope: "IN-5", rule: "R8", onsite: 2, offsite: 1 },
+      { id: "T09", scope: "IN-5", rule: "R4", onsite: 1, offsite: 0 },
+      { id: "T10", scope: "IN-5", rule: "R5", onsite: 0, offsite: 0 },
+      { id: "T11", scope: "IN-5", rule: "R10", onsite: 2, offsite: 0 },
+      { id: "T12", scope: "IN-5", rule: "R7", onsite: 1, offsite: 0 },
+      { id: "T13", scope: "IN-5", rule: "R8", onsite: 2, offsite: 0 },
       { id: "T14", scope: "IN-5", rule: "P5", onsite: 0, offsite: 0 },
-      { id: "T15", scope: "IN-5", rule: "R14", onsite: 1, offsite: 1 },
-      { id: "T16", scope: "IN-5", rule: "P4", onsite: 0, offsite: 0 },
+      { id: "T15", scope: "IN-5", rule: "R11", onsite: 1, offsite: 0 },
+      { id: "T16", scope: "IN-5", rule: "R11", onsite: 1, offsite: 0 },
       { id: "T17", scope: "IN-5", rule: "R1", onsite: 1, offsite: 0 },
       { id: "T18", scope: "IN-5", rule: "R2", onsite: 2, offsite: 0 },
-      { id: "T19", scope: "IN-5", rule: "R9", onsite: 1, offsite: 1 },
-      { id: "T20", scope: "IN-5", rule: "R13", onsite: 2, offsite: 1 },
-      { id: "T21", scope: "IN-5", rule: "P2", onsite: 0, offsite: 0 },
-      { id: "T22", scope: "IN-5", rule: "P3", onsite: 0, offsite: 0 },
-      { id: "T23", scope: "IN-5", rule: "P6", onsite: 0, offsite: 0 },
-      { id: "T24", scope: "IN-5", rule: "P7", onsite: 0, offsite: 0 }
+      { id: "T19", scope: "IN-5", rule: "R9", onsite: 1, offsite: 0 },
+      { id: "T20", scope: "IN-5", rule: "R13", onsite: 2, offsite: 0 },
+      { id: "T21", scope: "IN-5", rule: "R6", onsite: 0, offsite: 0 },
+      { id: "T22", scope: "IN-5", rule: "R7", onsite: 1, offsite: 0 },
+      { id: "T23", scope: "IN-5", rule: "R11", onsite: 1, offsite: 0 },
+      { id: "T24", scope: "IN-5", rule: "P7", onsite: 1, offsite: 0 },
+      { id: "T25", scope: "IN-5", rule: "R0", onsite: 2, offsite: 0 }
     ];
 
     for (const item of expected) {
@@ -97,8 +96,8 @@ describe("acceptance matrix: project-person-rule-schedule", () => {
       expect(isCompleteWorkWeek(task.scheduledDate, china2026HolidayCalendar)).toBe(true);
     }
 
-    expect(run.audit.ruleGap).toBe(7);
-    expect(run.audit.pendingManual).toBe(2);
+    expect(run.audit.ruleGap).toBe(1);
+    expect(run.audit.pendingManual).toBe(5);
     expect(run.conflicts.filter((conflict) => conflict.severity === "hard")).toHaveLength(0);
   });
 
@@ -109,21 +108,23 @@ describe("acceptance matrix: project-person-rule-schedule", () => {
       T01: ["schedule.exempted", "exposure.balance.le_30m"],
       T02: ["schedule.exempted"],
       T03: ["schedule.exempted"],
-      T07: ["schedule.publish_blocked", "exposure.balance.le_30m"],
+      T07: ["schedule.manual_needed", "rule.asset_department_decides", "exposure.balance.le_30m"],
       T08: ["customer.internal", "schedule.manual_needed"],
+      T09: ["customer.collab_a", "schedule.manual_needed"],
       T10: ["industry.energy", "energy.grid_connected", "energy.account_monitored", "energy.repay_clean_3y"],
       T13: ["party.group", "related_party.stock.gt_3"],
       T14: ["party.group", "related_party.stock.unknown", "schedule.publish_blocked"],
-      T15: ["party.guarantor", "related_party.stock.le_3"],
-      T16: ["biz.factoring", "rule.asset_department_decides", "schedule.publish_blocked"],
+      T15: ["party.guarantor"],
+      T16: ["biz.factoring"],
       T17: ["flag.warning", "schedule.manual_needed"],
       T18: ["risk.npl", "risk.substandard"],
       T19: ["party.group", "related_party.stock.le_3"],
-      T20: ["party.guarantor", "related_party.stock.gt_3"],
-      T21: ["hospital.public", "exposure.init.le_60m", "rule.asset_department_decides", "schedule.publish_blocked"],
-      T22: ["hospital.private", "rule.asset_department_decides", "schedule.publish_blocked"],
-      T23: ["party.guarantor", "related_party.stock.unknown", "schedule.publish_blocked"],
-      T24: ["rule.asset_department_decides", "schedule.publish_blocked"]
+      T20: ["party.group", "related_party.stock.le_3", "exposure.balance.gt_300m"],
+      T21: ["hospital.public", "exposure.init.le_60m", "industry.healthcare"],
+      T22: ["hospital.private", "industry.healthcare"],
+      T23: ["party.guarantor"],
+      T24: ["rule.asset_department_decides", "schedule.manual_needed"],
+      T25: ["flag.overdue"]
     };
 
     for (const [projectId, codes] of Object.entries(expectedTags)) {
@@ -138,25 +139,22 @@ describe("acceptance matrix: project-person-rule-schedule", () => {
     }
 
     const issueBoard = createIssueBoard({ run, projects });
-    expect(issueBoard.summary.rule_gap).toBe(5);
-    expect(issueBoard.summary.project_data_gap).toBe(2);
-    expect(issueBoard.summary.manual_confirm).toBe(2);
+    expect(issueBoard.summary.rule_gap).toBe(0);
+    expect(issueBoard.summary.project_data_gap).toBe(1);
+    expect(issueBoard.summary.manual_confirm).toBe(5);
     expect(issueBoard.issues.find((issue) => issue.technicalRuleId === "P5")?.kind).toBe("project_data_gap");
-    expect(issueBoard.issues.find((issue) => issue.technicalRuleId === "P6")?.kind).toBe("project_data_gap");
     expect(issueBoard.issues.find((issue) => issue.projectId === "T08")?.kind).toBe("manual_confirm");
     expect(issueBoard.issues.find((issue) => issue.projectId === "T17")?.kind).toBe("manual_confirm");
 
     const coverage = createTagCoverageSummary({ projects, people: createAcceptanceFixture().people, run, tagLibrary });
     expect(coverage.projectTagCoverageRate).toBeGreaterThan(0);
     expect(coverage.missingFields.find((item) => item.recordId === "T14" && item.field === "memberCount")).toBeTruthy();
-    expect(coverage.missingFields.find((item) => item.recordId === "T23" && item.field === "relatedPartyStockCount")).toBeTruthy();
     expect(coverage.ruleHitDistribution.P5).toBe(1);
-    expect(coverage.ruleHitDistribution.P6).toBe(1);
   });
 
   it("uses the intended assignee matching priorities across people dimensions", () => {
     const { run } = createRun();
-    expect(assigneeLog(run, "T04")?.reason).toBe("A-1 长期负责项目");
+    expect(assigneeLog(run, "T04")?.reason).toBe("A-4 负荷参考");
     expect(assigneeLog(run, "T04")?.output.assigneeName).toBe("陈启明");
     expect(assigneeLog(run, "T05")?.reason).toBe("A-2 直租专员");
     expect(assigneeLog(run, "T05")?.output.assigneeName).toBe("沈嘉宁");
@@ -167,7 +165,7 @@ describe("acceptance matrix: project-person-rule-schedule", () => {
     expect(assigneeLog(run, "T18")?.output.assigneeName).toBe("赵明川");
     expect(assigneeLog(run, "T19")?.reason).toBe("A-1 长期负责集团");
     expect(assigneeLog(run, "T20")?.reason).toBe("A-1 长期负责集团");
-    expect(assigneeLog(run, "T14")?.reason).toBe("A-1 长期负责集团缺失，需人工确认");
+    expect(assigneeLog(run, "T14")?.reason).toBe("A-1 同集团原维护人");
     expect(assigneeLog(run, "T11")?.reason).toBe("A-4 负荷参考");
   });
 
@@ -204,14 +202,13 @@ describe("acceptance matrix: project-person-rule-schedule", () => {
 
     expect(effectivenessRows.some((row) => row.projectId === "T01" && row.outcome === "exempted")).toBe(true);
     expect(effectivenessRows.some((row) => row.projectId === "T08" && row.outcome === "manual_confirm")).toBe(true);
-    expect(effectivenessRows.some((row) => row.projectId === "T21" && row.ruleId === "P2" && row.outcome === "rule_gap")).toBe(true);
-    expect(effectivenessRows.some((row) => row.projectId === "T23" && row.ruleId === "P6" && row.outcome === "project_data_gap")).toBe(true);
+    expect(effectivenessRows.some((row) => row.projectId === "T21" && row.ruleId === "R6" && row.outcome === "scheduled")).toBe(true);
+    expect(effectivenessRows.some((row) => row.projectId === "T14" && row.ruleId === "P5" && row.outcome === "project_data_gap")).toBe(true);
     expect(effectivenessRows.some((row) => row.projectId === "T24" && row.ruleId === "P7" && row.tags.has("rule.asset_department_decides"))).toBe(true);
-    expect(effectivenessRows.some((row) => row.assigneeReason === "A-1 长期负责项目")).toBe(true);
     expect(effectivenessRows.some((row) => row.assigneeReason === "A-1 长期负责集团")).toBe(true);
     expect(effectivenessRows.some((row) => row.assigneeReason === "A-2 直租专员")).toBe(true);
     expect(effectivenessRows.some((row) => row.assigneeReason === "A-2 问题项目专员")).toBe(true);
-    expect(effectivenessRows.some((row) => row.assigneeReason === "A-3 历史维护人")).toBe(true);
+    expect(effectivenessRows.some((row) => row.assigneeReason === "A-3 Excel原维护人")).toBe(true);
     expect(effectivenessRows.some((row) => row.assigneeReason === "A-4 负荷参考")).toBe(true);
   });
 
@@ -236,90 +233,17 @@ describe("acceptance matrix: project-person-rule-schedule", () => {
   it("keeps rule suggestions, drafts, simulations, and submitted rule coverage deterministic", () => {
     const { projects, run } = createRun();
     const suggestions = generateRuleSuggestions({ run, projects, existingDrafts: [], now });
-    expect(suggestions.batch.summary.generatedDrafts).toBe(2);
-    expect(suggestions.batch.summary.manualSuggestions).toBe(2);
-    expect(suggestions.batch.summary.skipped).toBe(3);
-    expect(suggestions.drafts.map((draft) => draft.technicalRuleId).sort()).toEqual(["P1", "P4"]);
-    expect(suggestions.batch.skippedItems.map((item) => item.technicalRuleId).sort()).toEqual(["P2", "P3", "P7"]);
+    expect(suggestions.batch.summary.generatedDrafts).toBe(0);
+    expect(suggestions.batch.summary.manualSuggestions).toBe(5);
+    expect(suggestions.batch.summary.skipped).toBe(0);
+    expect(suggestions.drafts).toEqual([]);
+    expect(suggestions.batch.manualSuggestions.map((item) => item.projectId).sort()).toEqual(["T07", "T08", "T09", "T17", "T24"]);
 
-    const submittedP1 = createRuleDecisionDraft("P1", {
-      status: "submitted",
-      onsite: { count: 1, period: "two_years" },
-      offsite: { count: 1, period: "year" },
-      businessNote: "验收：外部小额按两年一次现场，每年一次非现场。",
-      confirmerNote: "验收提交",
-      submittedAt: now
-    }, now);
-    const submittedP4 = createRuleDecisionDraft("P4", {
-      status: "submitted",
-      onsite: { count: 1, period: "year" },
-      offsite: { count: 1, period: "year" },
-      businessNote: "验收：保理沿用中额敞口口径。",
-      confirmerNote: "验收提交",
-      submittedAt: now
-    }, now);
-    const ruleset = applyRuleDecisionDrafts(defaultRuleSet, [submittedP1, submittedP4], "submitted");
-    const fixed = generateRun(period, projects, {
-      ruleset,
-      people: createAcceptanceFixture().people,
-      assigneePoolMode: "sampleMaintainers",
-      now
-    });
-    expect(fixed.audit.ruleGap).toBe(5);
-    expect(frequencyLog(fixed, "T07")?.ruleHit).toBe("P1");
-    expect(frequencyLog(fixed, "T16")?.ruleHit).toBe("P4");
-    const fixedIssueBoard = createIssueBoard({ run: fixed, projects, ruleDrafts: [submittedP1, submittedP4] });
-    expect(fixedIssueBoard.summary.rule_gap).toBe(3);
-    expect(fixedIssueBoard.summary.project_data_gap).toBe(2);
-
-    const submittedDrafts = [
-      submittedP1,
-      createRuleDecisionDraft("P2", {
-        status: "submitted",
-        onsite: { count: 0, period: "year" },
-        offsite: { count: 1, period: "year" },
-        businessNote: "验收：公立医院小额保留年度非现场检查。",
-        confirmerNote: "验收提交",
-        submittedAt: now
-      }, now),
-      createRuleDecisionDraft("P3", {
-        status: "submitted",
-        onsite: { count: 1, period: "year" },
-        offsite: { count: 1, period: "year" },
-        businessNote: "验收：民营医院沿用普通医院口径。",
-        confirmerNote: "验收提交",
-        submittedAt: now
-      }, now),
-      submittedP4,
-      createRuleDecisionDraft("P7", {
-        status: "submitted",
-        onsite: { count: 1, period: "year" },
-        offsite: { count: 1, period: "year" },
-        businessNote: "验收：资产部酌情增减项目按确认次数执行。",
-        confirmerNote: "验收提交",
-        submittedAt: now
-      }, now)
-    ];
-    const { tagLibrary, people } = createAcceptanceFixture();
-    const fixedProjects = projects.map((project) => {
-      if (project.id === "T14") return syncProjectTags({ ...project, memberCount: 4, tagIds: [] }, tagLibrary);
-      if (project.id === "T23") return syncProjectTags({ ...project, relatedPartyStockCount: 4, tagIds: [] }, tagLibrary);
-      return project;
-    });
-    const publishableRuleset = applyRuleDecisionDrafts(defaultRuleSet, submittedDrafts, "submitted");
-    const publishableRun = generateRun(period, fixedProjects, {
-      ruleset: publishableRuleset,
-      people,
-      assigneePoolMode: "sampleMaintainers",
-      now
-    });
-    const publishableIssueBoard = createIssueBoard({ run: publishableRun, projects: fixedProjects, ruleDrafts: submittedDrafts });
-    expect(publishableRun.audit.ruleGap).toBe(0);
-    expect(publishableRun.audit.publishable).toBe(true);
-    expect(publishableIssueBoard.summary.rule_gap).toBe(0);
-    expect(publishableIssueBoard.summary.project_data_gap).toBe(0);
-    expect(frequencyLog(publishableRun, "T14")?.ruleHit).toBe("R8");
-    expect(frequencyLog(publishableRun, "T23")?.ruleHit).toBe("R13");
+    const t07Task = tasksFor(run, "T07")[0]!;
+    const withOffsite = adjustProjectTaskCount(run, projects.find((project) => project.id === "T07")!, "offsite", 1, "验收：小额项目人工增加非现场");
+    expect(countTasks(withOffsite, "T07", "offsite")).toBe(1);
+    const changedType = overrideDecision(withOffsite, t07Task.id, "checkType", "offsite", "验收：调整检查形式");
+    expect(tasksFor(changedType, "T07").filter((task) => task.checkType === "offsite")).toHaveLength(2);
   });
 
   it("has a complete business-readable decision chain for every in-scope project", () => {

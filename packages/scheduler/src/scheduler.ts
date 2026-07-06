@@ -26,7 +26,7 @@ import {
   sortWeeksNearMonth
 } from "./calendar.js";
 import { buildGroupMemberCounts } from "./importer.js";
-import { buildPeopleFromProjects, pickAssignee } from "./people.js";
+import { buildPeopleFromProjects, peopleForMode, pickAssignee } from "./people.js";
 import { evaluateFrequency, evaluateInScope, ruleToHumanText, type RuleEvaluationContext } from "./rule-engine.js";
 import { defaultRuleSet } from "./rulesets.js";
 
@@ -100,6 +100,24 @@ const normalizeCount = (frequency: FrequencyDecision["onsite"], project: Project
   return frequency.count;
 };
 
+const buildGroupMaintainerMap = (projects: Project[], people: Person[], mode: AssigneePoolMode) => {
+  const pool = peopleForMode(people, mode);
+  const byId = new Map(pool.map((person) => [person.id, person]));
+  const byName = new Map(pool.map((person) => [person.name, person]));
+  const result = new Map<string, Person>();
+  for (const project of projects) {
+    if (!project.groupId || result.has(project.groupId)) continue;
+    const maintainer =
+      (project.onsiteMaintainerId ? byId.get(project.onsiteMaintainerId) : null) ??
+      (project.offsiteMaintainerId ? byId.get(project.offsiteMaintainerId) : null) ??
+      (project.onsiteMaintainerName ? byName.get(project.onsiteMaintainerName) : null) ??
+      (project.offsiteMaintainerName ? byName.get(project.offsiteMaintainerName) : null) ??
+      null;
+    if (maintainer) result.set(project.groupId, maintainer);
+  }
+  return result;
+};
+
 const pickAnchorMonth = (project: Project) => {
   if (project.termHalf?.startsWith("2026")) {
     return { month: monthOf(project.termHalf), basis: "term_half" as const };
@@ -148,10 +166,11 @@ const placeOnsite = (
 };
 
 const defaultAssignmentPriority: AssignmentPriorityKey[] = [
-  "ownership_project",
-  "ownership_group",
-  "capability",
   "maintainer",
+  "ownership_group",
+  "healthcare_default",
+  "direct_default",
+  "capability",
   "load_balance"
 ];
 
@@ -192,6 +211,29 @@ const reopenManualTask = <T extends Task>(task: T): T => ({
   status: "manual_needed",
   isPlaced: false
 });
+
+const renumberProjectTasks = (tasks: Task[], projectId: string) => {
+  const groups = new Map<Task["checkType"], Task[]>();
+  for (const task of tasks.filter((item) => item.projectId === projectId && item.status !== "exempted")) {
+    const group = groups.get(task.checkType) ?? [];
+    group.push(task);
+    groups.set(task.checkType, group);
+  }
+  const occurrence = new Map<string, Pick<Task, "occurrenceIndex" | "occurrenceTotal">>();
+  for (const group of groups.values()) {
+    group.sort((a, b) =>
+      (a.scheduledDate ?? "9999-12-31").localeCompare(b.scheduledDate ?? "9999-12-31") ||
+      a.id.localeCompare(b.id)
+    );
+    for (let index = 0; index < group.length; index += 1) {
+      occurrence.set(group[index]!.id, {
+        occurrenceIndex: index + 1,
+        occurrenceTotal: group.length
+      });
+    }
+  }
+  return tasks.map((task) => (occurrence.has(task.id) ? { ...task, ...occurrence.get(task.id)! } : task));
+};
 
 export const latestRunEndDate = (run: SchedulingRun) => {
   const dates = run.tasks
@@ -326,6 +368,7 @@ export const generateRun = (
   const conflicts: Conflict[] = [];
   const plans: ProjectPlan[] = [];
   const onsiteLoad = new Map<string, number>();
+  const groupMaintainerByGroupId = buildGroupMaintainerMap(projects, people, assigneePoolMode);
 
   for (const project of projects) {
     const groupMemberCount =
@@ -386,6 +429,7 @@ export const generateRun = (
             riskGrade: project.riskGrade,
             customerType: project.customerType,
             industry: project.industry,
+            isOverdue: project.isOverdue ?? false,
             exposureBalance: project.exposureBalance,
             exposureInit: project.exposureInit,
             hospitalType: project.hospitalType,
@@ -413,8 +457,9 @@ export const generateRun = (
     );
 
     const assigneePriority = assignmentPriorityForRule(ruleset, frequency.ruleId);
-    const forceOwnershipMatch = ["R8", "R9", "R13", "R14", "P5", "P6"].includes(frequency.ruleId);
-    const assigneeDecision = pickAssignee(project, people, assigneePoolMode, onsiteLoad, assigneePriority, forceOwnershipMatch);
+    const forceOwnershipMatch = false;
+    const groupMaintainer = project.groupId ? groupMaintainerByGroupId.get(project.groupId) ?? null : null;
+    const assigneeDecision = pickAssignee(project, people, assigneePoolMode, onsiteLoad, assigneePriority, forceOwnershipMatch, groupMaintainer);
     if (assigneeDecision.person) {
       onsiteLoad.set(assigneeDecision.person.id, onsiteLoad.get(assigneeDecision.person.id) ?? 0);
     }
@@ -782,7 +827,7 @@ export const publish = (run: SchedulingRun): SchedulingRun => {
 export const overrideDecision = (
   run: SchedulingRun,
   taskId: string,
-  field: "assigneeId" | "scheduledDate" | "manualDisposition",
+  field: "assigneeId" | "scheduledDate" | "manualDisposition" | "checkType",
   value: string | null,
   reason: string,
   operator = "dev-user"
@@ -790,26 +835,35 @@ export const overrideDecision = (
   const task = run.tasks.find((candidate) => candidate.id === taskId);
   if (!task) throw new Error(`Task not found: ${taskId}`);
   const prev = field === "manualDisposition" ? task.status : task[field];
-  const nextTasks = run.tasks.map((candidate) =>
-    candidate.id === taskId
-      ? field === "manualDisposition"
-        ? value === "skip"
-          ? skipManualTask(candidate)
-          : reopenManualTask(candidate)
-      : field === "scheduledDate"
-        ? normalizeManualTaskState({
-            ...candidate,
-            scheduledDate: value,
-            slotSource: "manual" as const,
-            endDate: value ? endOfFiveWorkdayWindow(value) : null,
-            dateBasis: value ? "manual_override" as const : "manual_needed" as const
-          })
-        : normalizeManualTaskState({
-            ...candidate,
-            assigneeId: value,
-            slotSource: "manual" as const
-          })
-      : candidate
+  const nextTasks = renumberProjectTasks(
+    run.tasks.map((candidate) => {
+      if (candidate.id !== taskId) return candidate;
+      if (field === "manualDisposition") {
+        return value === "skip" ? skipManualTask(candidate) : reopenManualTask(candidate);
+      }
+      if (field === "scheduledDate") {
+        return normalizeManualTaskState({
+          ...candidate,
+          scheduledDate: value,
+          slotSource: "manual" as const,
+          endDate: value ? endOfFiveWorkdayWindow(value) : null,
+          dateBasis: value ? "manual_override" as const : "manual_needed" as const
+        });
+      }
+      if (field === "checkType") {
+        return {
+          ...candidate,
+          checkType: value === "offsite" ? "offsite" as const : "onsite" as const,
+          slotSource: "manual" as const
+        };
+      }
+      return normalizeManualTaskState({
+        ...candidate,
+        assigneeId: value,
+        slotSource: "manual" as const
+      });
+    }),
+    task.projectId
   );
   const now = new Date().toISOString();
   const overrideLog = log(
@@ -825,6 +879,81 @@ export const overrideDecision = (
       result: "warn",
       reason,
       override: { operator, reason, prev, next: value, at: now }
+    },
+    now
+  );
+  const conflicts = validateTasks(run.id, nextTasks);
+  const decisionLogs = [...run.decisionLogs, overrideLog];
+  linkDecisionChains(decisionLogs);
+  return {
+    ...run,
+    tasks: nextTasks,
+    decisionLogs,
+    conflicts,
+    audit: createAuditReport(run.audit.inputProjects, decisionLogs, nextTasks, conflicts)
+  };
+};
+
+export const adjustProjectTaskCount = (
+  run: SchedulingRun,
+  project: Project,
+  checkType: Task["checkType"],
+  count: number,
+  reason: string,
+  operator = "dev-user"
+): SchedulingRun => {
+  const targetCount = Math.max(0, Math.floor(count));
+  const currentTasks = run.tasks.filter((task) => task.projectId === project.id && task.checkType === checkType && task.status !== "exempted");
+  const currentCount = currentTasks.length;
+  if (currentCount === targetCount) return run;
+
+  let nextTasks = [...run.tasks];
+  if (targetCount < currentCount) {
+    const removableIds = [...currentTasks]
+      .sort((a, b) =>
+        Number(a.status === "completed") - Number(b.status === "completed") ||
+        b.occurrenceIndex - a.occurrenceIndex ||
+        b.id.localeCompare(a.id)
+      )
+      .slice(0, currentCount - targetCount)
+      .map((task) => task.id);
+    const removable = new Set(removableIds);
+    nextTasks = nextTasks.filter((task) => !removable.has(task.id));
+  } else {
+    for (let index = currentCount; index < targetCount; index += 1) {
+      nextTasks.push({
+        ...createTask(run.id, project, {
+          checkType,
+          occurrenceIndex: index + 1,
+          occurrenceTotal: targetCount,
+          assigneeId: null,
+          assigneeName: "待人工",
+          scheduledDate: null,
+          endDate: null,
+          dateBasis: "manual_needed",
+          status: "manual_needed",
+          isPlaced: false
+        }),
+        slotSource: "manual"
+      });
+    }
+  }
+
+  nextTasks = renumberProjectTasks(nextTasks, project.id);
+  const now = new Date().toISOString();
+  const overrideLog = log(
+    {
+      runId: run.id,
+      projectId: project.id,
+      taskId: null,
+      step: "override",
+      ruleHit: "override",
+      ruleText: "人工调整检查次数",
+      inputs: { field: `${checkType}TaskCount`, prev: currentCount },
+      output: { field: `${checkType}TaskCount`, next: targetCount },
+      result: "warn",
+      reason,
+      override: { operator, reason, prev: currentCount, next: targetCount, at: now }
     },
     now
   );
