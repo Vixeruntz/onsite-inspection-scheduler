@@ -1,4 +1,4 @@
-import type { AssigneePoolMode, Person, Project, RuleDecisionDraft, TagDefinition, TagScope, Task } from "@inspection/domain";
+import type { AssigneePoolMode, Person, PlanCycle, Project, RuleDecisionDraft, TagDefinition, TagScope, Task } from "@inspection/domain";
 import { workspaceService } from "../workspace-runtime.js";
 
 export const dynamic = "force-dynamic";
@@ -106,8 +106,8 @@ const handlePost = async (request: Request, segments: string[]) => {
   if (segments[0] === "planning-years" && segments[2] === "rulesets" && segments[3] === "copy-from") return json(service.copyRuleset(Number(segments[1])));
   if (segments[0] === "planning-years" && segments[2] === "rulesets" && segments[4] === "publish") return json(service.publishRuleset(Number(segments[1]), segments[3] ?? ""));
   if (segments[0] === "planning-years" && segments[2] === "runs" && segments[3] === "generate") {
-    const body = await readJson<{ assigneePoolMode?: AssigneePoolMode; runType?: "official" | "what_if" }>(request);
-    return json(service.generateForPlanningYear(Number(segments[1]), body.assigneePoolMode, body.runType));
+    const body = await readJson<{ assigneePoolMode?: AssigneePoolMode; runType?: "official" | "what_if"; planCycle?: PlanCycle }>(request);
+    return json(service.generateForPlanningYear(Number(segments[1]), body.assigneePoolMode, body.runType, body.planCycle));
   }
   if (segments[0] === "projects" && segments.length === 1) return json(service.createProject(await readJson<Partial<Project>>(request)));
   if (segments.join("/") === "projects/bulk-tags") return json(service.bulkProjectTags(await readJson<{ projectIds: string[]; tagIds: string[]; mode: "add" | "remove" }>(request)));
@@ -118,8 +118,8 @@ const handlePost = async (request: Request, segments: string[]) => {
   if (segments[0] === "people" && segments.length === 1) return json(service.createPerson(await readJson<Partial<Person>>(request)));
   if (segments.join("/") === "people/bulk-tags") return json(service.bulkPersonTags(await readJson<{ personIds: string[]; tagIds: string[]; mode: "add" | "remove" }>(request)));
   if (segments.join("/") === "runs/generate") {
-    const body = await readJson<{ assigneePoolMode?: AssigneePoolMode; runType?: "official" | "what_if" }>(request);
-    return json(service.generate(body.assigneePoolMode, body.runType));
+    const body = await readJson<{ assigneePoolMode?: AssigneePoolMode; runType?: "official" | "what_if"; planCycle?: PlanCycle }>(request);
+    return json(service.generate(body.assigneePoolMode, body.runType, body.planCycle));
   }
   if (segments[0] === "runs" && segments[2] === "publish") return json(service.publishRun(segments[1] ?? ""));
   if (segments[0] === "runs" && segments[2] === "archive") return json(service.archiveRun(segments[1] ?? ""));

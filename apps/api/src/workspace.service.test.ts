@@ -122,6 +122,133 @@ describe("WorkspaceService energy exemption bulk update", () => {
   });
 });
 
+describe("WorkspaceService project field refresh", () => {
+  it("removes stale P5 data-gap tags and issues after group member count is filled", () => {
+    const service = new WorkspaceService();
+    const before = service.summary();
+
+    expect(before.projects.find((project) => project.id === "T14")?.memberCount).toBeNull();
+    expect(before.projects.find((project) => project.id === "T14")?.tagIds).toContain("tag-related-party-stock-unknown");
+    expect(before.issueBoard.issues.some((issue) => issue.kind === "project_data_gap" && issue.technicalRuleId === "P5" && issue.projectIds.includes("T14"))).toBe(true);
+
+    service.updateProject("T14", { memberCount: 2 });
+    const after = service.summary();
+    const project = after.projects.find((item) => item.id === "T14");
+
+    expect(project?.memberCount).toBe(2);
+    expect(project?.tagIds).toContain("tag-related-party-stock-le-3");
+    expect(project?.tagIds).not.toContain("tag-related-party-stock-unknown");
+    expect(project?.tagIds).not.toContain("tag-schedule-publish-blocked");
+    expect(after.issueBoard.issues.some((issue) => issue.kind === "project_data_gap" && issue.technicalRuleId === "P5" && issue.projectIds.includes("T14"))).toBe(false);
+    expect(after.publishCandidateRun.decisionLogs.some((log) => log.projectId === "T14" && log.ruleHit === "P5")).toBe(false);
+    expect(after.planningYear.activeSnapshotId).toBeNull();
+  });
+
+  it("restores the P5 project data gap when group member count is cleared", () => {
+    const service = new WorkspaceService();
+
+    service.updateProject("T14", { memberCount: 2 });
+    service.updateProject("T14", { memberCount: null });
+    const after = service.summary();
+    const project = after.projects.find((item) => item.id === "T14");
+
+    expect(project?.memberCount).toBeNull();
+    expect(project?.tagIds).toContain("tag-related-party-stock-unknown");
+    expect(after.issueBoard.issues.some((issue) => issue.kind === "project_data_gap" && issue.technicalRuleId === "P5" && issue.projectIds.includes("T14"))).toBe(true);
+    expect(after.publishCandidateRun.decisionLogs.some((log) => log.projectId === "T14" && log.ruleHit === "P5")).toBe(true);
+  });
+});
+
+describe("WorkspaceService person name update", () => {
+  it("syncs edited person names to project maintainers and editable run tasks", () => {
+    const service = new WorkspaceService();
+    const before = service.summary();
+    const oldName = before.people.find((person) => person.id === "qa-maintainer")?.name;
+    expect(oldName).toBe("李思远");
+    const oldTaskCount = before.currentRun.tasks.filter((task) => task.assigneeId === "qa-maintainer").length;
+    const internalBefore = service as unknown as { runs: Map<string, typeof before.currentRun> };
+    const oldEditableTaskRefCount = [...internalBefore.runs.values()]
+      .flatMap((run) => run.tasks)
+      .filter((task) => task.assigneeId === "qa-maintainer").length;
+    const oldMaintainerProjectCount = before.projects.filter((project) => project.onsiteMaintainerId === "qa-maintainer" || project.offsiteMaintainerId === "qa-maintainer").length;
+
+    const saved = service.updatePerson("qa-maintainer", { name: "李思远（更名）" }) as ReturnType<WorkspaceService["updatePerson"]> & {
+      syncSummary: { projectMaintainerRefs: number; taskAssigneeRefs: number; decisionLogRefs: number };
+    };
+    const after = service.summary();
+
+    expect(saved.name).toBe("李思远（更名）");
+    expect(saved.syncSummary.projectMaintainerRefs).toBe(oldMaintainerProjectCount);
+    expect(saved.syncSummary.taskAssigneeRefs).toBe(oldEditableTaskRefCount);
+    expect(after.people.find((person) => person.id === "qa-maintainer")?.name).toBe("李思远（更名）");
+    expect(after.projects.filter((project) => project.onsiteMaintainerId === "qa-maintainer").every((project) => project.onsiteMaintainerName === "李思远（更名）")).toBe(true);
+    expect(after.currentRun.tasks.filter((task) => task.assigneeId === "qa-maintainer").every((task) => task.assigneeName === "李思远（更名）")).toBe(true);
+    expect(after.currentRun.decisionLogs.filter((log) => log.output.assigneeId === "qa-maintainer").every((log) => log.output.assigneeName === "李思远（更名）")).toBe(true);
+    expect(after.planningYear.rosterVersion.status).toBe("draft");
+  });
+
+  it("rejects blank or duplicate names inside the same people pool", () => {
+    const service = new WorkspaceService();
+
+    expect(() => service.updatePerson("qa-maintainer", { name: "   " })).toThrow("人员姓名不能为空");
+    expect(() => service.updatePerson("qa-maintainer", { name: "陈启明" })).toThrow("同一人员池内已存在姓名为“陈启明”的人员");
+  });
+
+  it("keeps locked historical runs unchanged when a person is renamed", () => {
+    const service = new WorkspaceService();
+    const lockedRun = {
+      ...service.summary().currentRun,
+      id: "locked-history-run",
+      runType: "official" as const,
+      status: "archived" as const,
+      tasks: service.summary().currentRun.tasks.map((task) => ({
+        ...task,
+        runId: "locked-history-run",
+        endDate: "2026-01-02",
+        scheduledDate: task.scheduledDate ?? "2026-01-01"
+      })),
+      decisionLogs: service.summary().currentRun.decisionLogs.map((log) => ({
+        ...log,
+        runId: "locked-history-run"
+      }))
+    };
+    const internal = service as unknown as { runs: Map<string, typeof lockedRun> };
+    internal.runs.set(lockedRun.id, lockedRun);
+    const lockedTaskCount = lockedRun.tasks.filter((task) => task.assigneeId === "qa-maintainer" && task.assigneeName === "李思远").length;
+
+    service.updatePerson("qa-maintainer", { name: "李思远（新名）" });
+    const after = service.summary();
+    const archived = after.officialRuns.find((run) => run.id === lockedRun.id);
+
+    expect(lockedTaskCount).toBeGreaterThan(0);
+    expect(archived?.tasks.filter((task) => task.assigneeId === "qa-maintainer" && task.assigneeName === "李思远")).toHaveLength(lockedTaskCount);
+    expect(after.currentRun.tasks.filter((task) => task.assigneeId === "qa-maintainer").every((task) => task.assigneeName === "李思远（新名）")).toBe(true);
+  });
+});
+
+describe("WorkspaceService plan cycle generation", () => {
+  it("generates q1 and h1 new project plans without duplicating q1 projects", () => {
+    const service = new WorkspaceService();
+    service.updateProject("T14", { memberCount: 2 });
+    service.freezeProjects(2026);
+    service.confirmRosterVersion(2026);
+
+    const h1BeforeQ1 = service.generateForPlanningYear(2026, "asset7", "official", "h1_new");
+    expect(h1BeforeQ1.planCycle).toBe("h1_new");
+    expect(new Set(h1BeforeQ1.decisionLogs.map((log) => log.projectId))).toEqual(new Set(["T03", "T50"]));
+
+    const q1 = service.generateForPlanningYear(2026, "asset7", "official", "q1_new");
+    expect(q1.planCycle).toBe("q1_new");
+    expect(new Set(q1.decisionLogs.map((log) => log.projectId))).toEqual(new Set(["T03", "T50"]));
+    expect(q1.reviewStatus).toBe("needs_review");
+
+    const h1AfterQ1 = service.generateForPlanningYear(2026, "asset7", "official", "h1_new");
+    expect(h1AfterQ1.planCycle).toBe("h1_new");
+    expect(h1AfterQ1.audit.inputProjects).toBe(0);
+    expect(h1AfterQ1.tasks).toHaveLength(0);
+  });
+});
+
 describe("WorkspaceService snapshot persistence", () => {
   it("exports and restores the full workspace state", () => {
     const service = new WorkspaceService();

@@ -5,6 +5,8 @@ import { businessRuleByTechnicalId } from "./business-rules.js";
 type WorkbookRow = Record<string, string | number | boolean | null>;
 
 const checkTypeLabel = (type: Task["checkType"]) => labelMaps.checkType[type];
+const planCycleLabel = (run: SchedulingRun) => labelMaps.planCycle[run.planCycle ?? "annual"];
+const reviewStatusLabel = (run: SchedulingRun) => labelMaps.reviewStatus[run.reviewStatus ?? "needs_review"];
 
 const taskStatusLabel: Record<Task["status"], string> = {
   pending: "待执行",
@@ -85,6 +87,9 @@ const makeSummaryRows = (run: SchedulingRun): WorkbookRow[] => {
   const manuallySkippedTasks = tasks.filter((task) => task.status === "exempted" && task.slotSource === "manual").length;
   return [
     { 项目: "年度", 内容: run.planPeriod.year },
+    { 项目: "计划类型", 内容: planCycleLabel(run) },
+    { 项目: "计划窗口", 内容: run.planPeriod.windowStart && run.planPeriod.windowEnd ? `${run.planPeriod.windowStart}~${run.planPeriod.windowEnd}` : "全年" },
+    { 项目: "审核状态", 内容: reviewStatusLabel(run) },
     { 项目: "项目总数", 内容: run.audit.inputProjects },
     { 项目: "纳入检查项目", 内容: projectCount || run.audit.inScope },
     { 项目: "免检/不纳入项目", 内容: run.audit.excluded },
@@ -95,6 +100,7 @@ const makeSummaryRows = (run: SchedulingRun): WorkbookRow[] => {
     { 项目: "人工确认不安排任务", 内容: manuallySkippedTasks },
     { 项目: "阻断冲突", 内容: run.audit.hardConflicts },
     { 项目: "人工调整", 内容: run.audit.manualOverrides },
+    { 项目: "审核时间", 内容: run.reviewedAt ?? "" },
     { 项目: "生成时间", 内容: run.createdAt },
     { 项目: "发布版本", 内容: run.rulesetVersion }
   ];
@@ -139,9 +145,13 @@ const makeScheduleRows = (run: SchedulingRun, context: WorkbookContext): Workboo
   return run.tasks.map((task) => {
     const project = projectById.get(task.projectId);
     return {
-  项目编号: task.projectId,
-  项目名称: task.projectName,
-  归属集团: project?.groupName ?? "",
+      项目编号: task.projectId,
+      项目名称: task.projectName,
+      计划类型: planCycleLabel(run),
+      审核状态: reviewStatusLabel(run),
+      是否当年新增: project?.creditStart?.startsWith(`${run.planPeriod.year}-`) ? "是" : "否",
+      计划时剩余风险敞口: project?.exposureBalance ?? "",
+      归属集团: project?.groupName ?? "",
   客户类型: project ? labelMaps.customerType[project.customerType] : "",
   风险分类: project ? labelMaps.riskGrade[project.riskGrade] : "",
   行业: project ? labelMaps.industry[project.industry] : "",
@@ -179,6 +189,10 @@ const makeRuleRows = (run: SchedulingRun, context: WorkbookContext): WorkbookRow
     return {
       项目编号: projectId,
       项目名称: tasks[0]?.projectName ?? projectId,
+      计划类型: planCycleLabel(run),
+      计划窗口: run.planPeriod.windowStart && run.planPeriod.windowEnd ? `${run.planPeriod.windowStart}~${run.planPeriod.windowEnd}` : "全年",
+      是否当年新增: project?.creditStart?.startsWith(`${run.planPeriod.year}-`) ? "是" : "否",
+      计划时剩余风险敞口: project?.exposureBalance ?? "",
       客户类型: project ? labelMaps.customerType[project.customerType] : "",
       风险分类: project ? labelMaps.riskGrade[project.riskGrade] : "",
       行业: project ? labelMaps.industry[project.industry] : "",
@@ -260,6 +274,8 @@ const makeTraceRows = (run: SchedulingRun): WorkbookRow[] => {
     记录时间: log.createdAt,
     项目编号: log.projectId,
     任务编号: log.taskId ?? "",
+    计划类型: planCycleLabel(run),
+    审核状态: reviewStatusLabel(run),
     处理阶段: stepLabel[log.step],
     命中规则: businessRuleLabel(log.ruleHit),
     判断结果: resultLabel[log.result],

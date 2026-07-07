@@ -4,6 +4,7 @@ import type {
   DecisionLog,
   FrequencyDecision,
   Person,
+  PlanCycle,
   PlanPeriod,
   Project,
   RuleSet,
@@ -32,6 +33,7 @@ import { defaultRuleSet } from "./rulesets.js";
 
 export type GenerateRunOptions = {
   runType?: "official" | "manual_recompute" | "what_if";
+  planCycle?: PlanCycle;
   ruleset?: RuleSet;
   people?: Person[];
   createdBy?: string;
@@ -46,6 +48,12 @@ type ProjectPlan = {
   assignee: Person | null;
   assigneeBasis: string | null;
   assigneeRequiresManual: boolean;
+};
+
+const planCycleWindows: Record<PlanCycle, { label: string; windowStart?: string; windowEnd?: string }> = {
+  annual: { label: "年度检查计划" },
+  q1_new: { label: "一季度新增项目计划", windowStart: "01-01", windowEnd: "03-31" },
+  h1_new: { label: "上半年新增项目计划", windowStart: "01-01", windowEnd: "06-30" }
 };
 
 const newId = (prefix: string) => `${prefix}_${nanoid(10)}`;
@@ -98,6 +106,63 @@ const normalizeCount = (frequency: FrequencyDecision["onsite"], project: Project
   }
   if (period.scope === "h2") return Math.ceil(frequency.count / 2);
   return frequency.count;
+};
+
+const planPeriodWithCycleWindow = (period: PlanPeriod, planCycle: PlanCycle): PlanPeriod => {
+  const window = planCycleWindows[planCycle];
+  return window.windowStart && window.windowEnd
+    ? { ...period, windowStart: `${period.year}-${window.windowStart}`, windowEnd: `${period.year}-${window.windowEnd}` }
+    : period;
+};
+
+const isCreditStartInPlanCycle = (project: Project, planCycle: PlanCycle, year: number) => {
+  if (planCycle === "annual") return true;
+  if (!project.creditStart) return false;
+  const date = parseIsoDate(project.creditStart);
+  if (date.getFullYear() !== year) return false;
+  const month = date.getMonth() + 1;
+  return planCycle === "q1_new" ? month >= 1 && month <= 3 : month >= 1 && month <= 6;
+};
+
+const newPlanFrequency = (project: Project, groupMemberCount: number | null | undefined): FrequencyDecision => {
+  if (project.partyType === "group") {
+    if (groupMemberCount === null || groupMemberCount === undefined) {
+      return {
+        onsite: { special: "asset_department_decides", note: "集团新增项目缺少旗下存量客户数，需补充数据后确认" },
+        offsite: { count: 0, period: "year" },
+        ruleId: "P5",
+        ruleName: "集团新增项目存量数据待补齐",
+        source: "业务反馈 2026-07-07 新增集团项目不套用简化规则",
+        status: "rule_gap"
+      };
+    }
+    return {
+      onsite: { special: "asset_department_decides", note: "集团新增项目需部门确认是否检查及检查次数" },
+      offsite: { count: 0, period: "year" },
+      ruleId: "N3",
+      ruleName: "集团新增项目人工确认",
+      source: "业务反馈 2026-07-07 新增集团项目不套用简化规则",
+      status: "manual_needed"
+    };
+  }
+  if (project.exposureBalance > 300_000_000) {
+    return {
+      onsite: { count: 1, period: "year" },
+      offsite: { count: 0, period: "year" },
+      ruleId: "N1",
+      ruleName: "新增大额项目当年现场检查",
+      source: "业务反馈 2026-07-07 新增项目剩余敞口>3亿当年安排一次现场",
+      status: "covered"
+    };
+  }
+  return {
+    onsite: { count: 0, period: "year" },
+    offsite: { count: 0, period: "year" },
+    ruleId: "N2",
+    ruleName: "新增小额项目本年不安排",
+    source: "业务反馈 2026-07-07 新增项目剩余敞口≤3亿本年度不安排",
+    status: "covered"
+  };
 };
 
 const buildGroupMaintainerMap = (projects: Project[], people: Person[], mode: AssigneePoolMode) => {
@@ -359,6 +424,8 @@ export const generateRun = (
   const runId = newId("run");
   const ruleset = options.ruleset ?? defaultRuleSet;
   const runType = options.runType ?? "official";
+  const planCycle = options.planCycle ?? "annual";
+  const runPeriod = planPeriodWithCycleWindow(period, planCycle);
   const people = options.people ?? buildPeopleFromProjects(projects);
   const assigneePoolMode = options.assigneePoolMode ?? "sampleMaintainers";
   const groupCounts = buildGroupMemberCounts(projects);
@@ -381,7 +448,24 @@ export const generateRun = (
       manualFrequencyRequested: Boolean(project.manualFrequencyRequested)
     };
 
-    const scope = evaluateInScope(ruleset, ctx);
+    const inPlanCycleWindow = isCreditStartInPlanCycle(project, planCycle, period.year);
+    const scope = planCycle === "annual"
+      ? evaluateInScope(ruleset, ctx)
+      : inPlanCycleWindow
+        ? {
+            inScope: true,
+            ruleId: "IN-5",
+            ruleName: "新增项目进入本次检查计划判断",
+            source: "业务反馈 2026-07-07 新增项目计划",
+            reason: `${planCycleWindows[planCycle].label}覆盖授信开始日在${runPeriod.windowStart}至${runPeriod.windowEnd}之间的项目`
+          }
+        : {
+            inScope: false,
+            ruleId: "N0",
+            ruleName: "不属于本次新增计划窗口",
+            source: "业务反馈 2026-07-07 新增项目计划",
+            reason: "项目授信开始日不在本次新增计划窗口内"
+          };
     logs.push(
       log(
         {
@@ -394,7 +478,11 @@ export const generateRun = (
           inputs: {
             exposureBalance: project.exposureBalance,
             isSettledThisYear: project.isSettledThisYear,
-            isNewWithin1y: project.isNewWithin1y
+            isNewWithin1y: project.isNewWithin1y,
+            creditStart: project.creditStart,
+            planCycle,
+            windowStart: runPeriod.windowStart ?? null,
+            windowEnd: runPeriod.windowEnd ?? null
           },
           output: { inScope: scope.inScope },
           result: scope.inScope ? "pass" : "excluded",
@@ -414,7 +502,7 @@ export const generateRun = (
       continue;
     }
 
-    const frequency = evaluateFrequency(ruleset, ctx);
+    const frequency = planCycle === "annual" ? evaluateFrequency(ruleset, ctx) : newPlanFrequency(project, groupMemberCount);
     const frequencyResult = frequency.status === "rule_gap" ? "block" : frequency.status === "manual_needed" ? "warn" : "pass";
     logs.push(
       log(
@@ -437,7 +525,10 @@ export const generateRun = (
             memberCount: project.memberCount,
             relatedPartyStockCount: project.relatedPartyStockCount,
             manualFrequencyRequested: project.manualFrequencyRequested ?? false,
-            projectTags: project.tagIds ?? []
+            projectTags: project.tagIds ?? [],
+            planCycle,
+            windowStart: runPeriod.windowStart ?? null,
+            windowEnd: runPeriod.windowEnd ?? null
           },
           output: {
             onsite: frequency.onsite,
@@ -457,9 +548,13 @@ export const generateRun = (
     );
 
     const assigneePriority = assignmentPriorityForRule(ruleset, frequency.ruleId);
+    const effectiveAssigneePriority: AssignmentPriorityKey[] =
+      planCycle !== "annual" && project.industry === "healthcare" && project.bizType === "direct_lease"
+        ? ["healthcare_default", ...assigneePriority.filter((item) => item !== "healthcare_default")]
+        : assigneePriority;
     const forceOwnershipMatch = false;
     const groupMaintainer = project.groupId ? groupMaintainerByGroupId.get(project.groupId) ?? null : null;
-    const assigneeDecision = pickAssignee(project, people, assigneePoolMode, onsiteLoad, assigneePriority, forceOwnershipMatch, groupMaintainer);
+    const assigneeDecision = pickAssignee(project, people, assigneePoolMode, onsiteLoad, effectiveAssigneePriority, forceOwnershipMatch, groupMaintainer);
     if (assigneeDecision.person) {
       onsiteLoad.set(assigneeDecision.person.id, onsiteLoad.get(assigneeDecision.person.id) ?? 0);
     }
@@ -479,7 +574,8 @@ export const generateRun = (
             maintainer: project.onsiteMaintainerName,
             maintainerId: project.onsiteMaintainerId ?? project.offsiteMaintainerId ?? null,
             groupId: project.groupId,
-            priority: assigneePriority,
+            priority: effectiveAssigneePriority,
+            planCycle,
             projectTags: project.tagIds ?? []
           },
           output: {
@@ -796,7 +892,11 @@ export const generateRun = (
   return {
     id: runId,
     runType,
-    planPeriod: period,
+    planCycle,
+    reviewStatus: "needs_review",
+    reviewedAt: null,
+    reviewedBy: null,
+    planPeriod: runPeriod,
     rulesetVersion: ruleset.version,
     inputSnapshotId: newId("snapshot"),
     status: "draft",
@@ -817,10 +917,14 @@ export const publish = (run: SchedulingRun): SchedulingRun => {
   if (!run.audit.publishable) {
     throw new Error("方案存在 RULE_GAP 或硬冲突，不能发布");
   }
+  const now = new Date().toISOString();
   return {
     ...run,
+    reviewStatus: "reviewed",
+    reviewedAt: now,
+    reviewedBy: "业务审核岗",
     status: "published",
-    publishedAt: new Date().toISOString()
+    publishedAt: now
   };
 };
 

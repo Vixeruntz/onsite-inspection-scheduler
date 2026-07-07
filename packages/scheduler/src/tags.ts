@@ -640,7 +640,7 @@ const retainManualTags = (tagIds: string[] | undefined, scope: TagScope, tagLibr
   const idMap = byId(tagLibrary);
   return (tagIds ?? []).filter((id) => {
     const item = idMap.get(id);
-    return item?.active && item.scopes.includes(scope) && !item.fieldBinding;
+    return item?.active && item.scopes.includes(scope) && !item.fieldBinding && (!item.isSystem || item.category === "manual");
   });
 };
 

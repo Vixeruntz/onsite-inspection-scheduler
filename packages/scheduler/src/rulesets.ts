@@ -258,9 +258,9 @@ export const defaultRuleSet: RuleSet = {
       },
       then: {
         onsite: { count: 2, period: "year" },
-        offsite: { count: 0, period: "year" }
+        offsite: { count: 1, period: "year" }
       },
-      source: "业务反馈 2026-06-29 外部/协同B敞口分档"
+      source: "业务反馈 2026-07-07 外部/协同B原则上每年一次非现场"
     }),
     rule({
       id: "R11",
@@ -276,9 +276,9 @@ export const defaultRuleSet: RuleSet = {
       },
       then: {
         onsite: { count: 1, period: "year" },
-        offsite: { count: 0, period: "year" }
+        offsite: { count: 1, period: "year" }
       },
-      source: "业务反馈 2026-06-29 外部/协同B敞口分档"
+      source: "业务反馈 2026-07-07 外部/协同B原则上每年一次非现场"
     }),
     rule({
       id: "R12",
@@ -294,9 +294,9 @@ export const defaultRuleSet: RuleSet = {
       },
       then: {
         onsite: { count: 1, period: "year" },
-        offsite: { count: 0, period: "year" }
+        offsite: { count: 1, period: "year" }
       },
-      source: "业务反馈 2026-06-29 外部/协同B敞口分档"
+      source: "业务反馈 2026-07-07 外部/协同B原则上每年一次非现场"
     }),
     rule({
       id: "R15",

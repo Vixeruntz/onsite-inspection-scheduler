@@ -1,6 +1,6 @@
 import { Body, Controller, Get, Headers, Inject, Param, Patch, Post, Query, UnauthorizedException, UploadedFile, UseInterceptors } from "@nestjs/common";
 import { FileInterceptor } from "@nestjs/platform-express";
-import type { AssigneePoolMode, Person, Project, RuleDecisionDraft, TagDefinition, TagScope, Task } from "@inspection/domain";
+import type { AssigneePoolMode, Person, PlanCycle, Project, RuleDecisionDraft, TagDefinition, TagScope, Task } from "@inspection/domain";
 import { WorkspaceService } from "./workspace.service.js";
 
 @Controller()
@@ -188,8 +188,8 @@ export class RunsController {
   }
 
   @Post("planning-years/:year/runs/generate")
-  generateForPlanningYear(@Param("year") year: string, @Body() body: { assigneePoolMode?: AssigneePoolMode; runType?: "official" | "what_if" }) {
-    return this.workspace.generateForPlanningYear(Number(year), body.assigneePoolMode, body.runType);
+  generateForPlanningYear(@Param("year") year: string, @Body() body: { assigneePoolMode?: AssigneePoolMode; runType?: "official" | "what_if"; planCycle?: PlanCycle }) {
+    return this.workspace.generateForPlanningYear(Number(year), body.assigneePoolMode, body.runType, body.planCycle);
   }
 
   @Get("runs")
@@ -208,8 +208,8 @@ export class RunsController {
   }
 
   @Post("runs/generate")
-  generate(@Body() body: { assigneePoolMode?: AssigneePoolMode; runType?: "official" | "what_if" }) {
-    return this.workspace.generate(body.assigneePoolMode, body.runType);
+  generate(@Body() body: { assigneePoolMode?: AssigneePoolMode; runType?: "official" | "what_if"; planCycle?: PlanCycle }) {
+    return this.workspace.generate(body.assigneePoolMode, body.runType, body.planCycle);
   }
 
   @Post("runs/:id/publish")

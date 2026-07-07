@@ -9,6 +9,8 @@ export const BizTypeSchema = z.enum(["leaseback", "direct_lease", "factoring"]);
 export const CheckTypeSchema = z.enum(["onsite", "offsite"]);
 export const RunTypeSchema = z.enum(["official", "manual_recompute", "what_if"]);
 export const RunStatusSchema = z.enum(["draft", "published", "archived", "abandoned"]);
+export const PlanCycleSchema = z.enum(["annual", "q1_new", "h1_new"]);
+export const RunReviewStatusSchema = z.enum(["needs_review", "reviewed"]);
 export const TaskStatusSchema = z.enum(["pending", "completed", "delayed", "exempted", "unplaceable", "manual_needed"]);
 export const DecisionStepSchema = z.enum(["scope", "frequency", "assignee", "time", "validation", "override"]);
 export const DecisionResultSchema = z.enum(["pass", "warn", "block", "excluded"]);
@@ -52,6 +54,8 @@ export type BizType = z.infer<typeof BizTypeSchema>;
 export type CheckType = z.infer<typeof CheckTypeSchema>;
 export type RunType = z.infer<typeof RunTypeSchema>;
 export type RunStatus = z.infer<typeof RunStatusSchema>;
+export type PlanCycle = z.infer<typeof PlanCycleSchema>;
+export type RunReviewStatus = z.infer<typeof RunReviewStatusSchema>;
 export type TaskStatus = z.infer<typeof TaskStatusSchema>;
 export type DecisionStep = z.infer<typeof DecisionStepSchema>;
 export type DecisionResult = z.infer<typeof DecisionResultSchema>;
@@ -277,7 +281,9 @@ export type RuleSet = {
 
 export const PlanPeriodSchema = z.object({
   year: z.number().int(),
-  scope: PlanScopeSchema
+  scope: PlanScopeSchema,
+  windowStart: z.string().optional(),
+  windowEnd: z.string().optional()
 });
 
 export type PlanPeriod = z.infer<typeof PlanPeriodSchema>;
@@ -709,6 +715,10 @@ export type AuditReport = {
 export type SchedulingRun = {
   id: string;
   runType: z.infer<typeof RunTypeSchema>;
+  planCycle: z.infer<typeof PlanCycleSchema>;
+  reviewStatus: z.infer<typeof RunReviewStatusSchema>;
+  reviewedAt?: string | null;
+  reviewedBy?: string | null;
   planPeriod: PlanPeriod;
   rulesetVersion: string;
   inputSnapshotId: string;
@@ -866,6 +876,15 @@ export const labelMaps = {
   checkType: {
     onsite: "现场",
     offsite: "非现场"
+  },
+  planCycle: {
+    annual: "年度检查计划",
+    q1_new: "一季度新增项目计划",
+    h1_new: "上半年新增项目计划"
+  },
+  reviewStatus: {
+    needs_review: "待人工审核",
+    reviewed: "已人工审核"
   },
   primaryResponsibleDept: {
     asset_management: "资产管理部主责",

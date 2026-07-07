@@ -4,6 +4,7 @@ import { BadRequestException } from "@nestjs/common";
 import type {
   AssigneePoolMode,
   Person,
+  PlanCycle,
   Project,
   RuleDecisionDraft,
   RuleRegistryGroup,
@@ -173,7 +174,11 @@ export class WorkspaceService {
     if (snapshot?.schemaVersion !== 1 || !snapshot.workspace || !Array.isArray(snapshot.runs)) {
       throw new BadRequestException("工作区快照格式不正确");
     }
-    this.workspace = snapshot.workspace;
+    this.workspace = {
+      ...snapshot.workspace,
+      currentRun: this.normalizeRunMetadata(snapshot.workspace.currentRun),
+      asset7Run: this.normalizeRunMetadata(snapshot.workspace.asset7Run)
+    };
     this.projectBatchFilename = snapshot.projectBatch.filename;
     this.projectBatchDataRows = snapshot.projectBatch.dataRows;
     this.projectBatchWorksheetRows = snapshot.projectBatch.worksheetRows;
@@ -185,14 +190,27 @@ export class WorkspaceService {
     this.rosterVersionNumber = snapshot.controls.rosterVersionNumber;
     this.tagLibrary = snapshot.tagLibrary;
     this.publishedRuleSet = snapshot.publishedRuleSet;
-    this.ruleValidationRun = snapshot.ruleValidationRun;
+    this.ruleValidationRun = snapshot.ruleValidationRun ? this.normalizeRunMetadata(snapshot.ruleValidationRun) : null;
     this.ruleDrafts = new Map(snapshot.ruleDrafts.map((draft) => [draft.technicalRuleId, draft]));
     this.latestRuleSimulation = snapshot.latestRuleSimulation;
     this.latestRuleSuggestionBatch = snapshot.latestRuleSuggestionBatch;
-    this.runs = new Map(snapshot.runs.map((run) => [run.id, run]));
+    this.runs = new Map(snapshot.runs.map((run) => {
+      const normalized = this.normalizeRunMetadata(run);
+      return [normalized.id, normalized];
+    }));
     for (const run of [this.workspace.currentRun, this.workspace.asset7Run, this.ruleValidationRun].filter((item): item is SchedulingRun => Boolean(item))) {
       this.runs.set(run.id, run);
     }
+  }
+
+  private normalizeRunMetadata<T extends SchedulingRun>(run: T): T {
+    return {
+      ...run,
+      planCycle: run.planCycle ?? "annual",
+      reviewStatus: run.reviewStatus ?? (run.status === "published" || run.status === "archived" ? "reviewed" : "needs_review"),
+      reviewedAt: run.reviewedAt ?? null,
+      reviewedBy: run.reviewedBy ?? null
+    };
   }
 
   private persistState() {
@@ -229,6 +247,34 @@ export class WorkspaceService {
 
   private publishCandidateRun() {
     return this.ruleValidationRun ?? this.workspace.currentRun;
+  }
+
+  private projectCreditStartMonth(project: Project, year: number) {
+    if (!project.creditStart) return null;
+    const date = new Date(project.creditStart);
+    if (Number.isNaN(date.getTime()) || date.getFullYear() !== year) return null;
+    return date.getMonth() + 1;
+  }
+
+  private projectIdsCoveredByPlanCycle(planCycle: PlanCycle) {
+    const ids = new Set<string>();
+    for (const run of this.listRuns()) {
+      if (run.planCycle !== planCycle) continue;
+      for (const log of run.decisionLogs) ids.add(log.projectId);
+      for (const task of run.tasks) ids.add(task.projectId);
+    }
+    return ids;
+  }
+
+  private projectsForPlanCycle(planCycle: PlanCycle, year = 2026) {
+    if (planCycle === "annual") return this.workspace.projects;
+    const q1Covered = planCycle === "h1_new" ? this.projectIdsCoveredByPlanCycle("q1_new") : new Set<string>();
+    return this.workspace.projects.filter((project) => {
+      const month = this.projectCreditStartMonth(project, year);
+      if (!month) return false;
+      if (planCycle === "q1_new") return month >= 1 && month <= 3;
+      return month >= 1 && month <= 6 && !q1Covered.has(project.id);
+    });
   }
 
   private isEnergyExemptionScope(project: Project) {
@@ -911,14 +957,85 @@ export class WorkspaceService {
   updatePerson(id: string, body: Partial<Person>) {
     const current = this.workspace.people.find((person) => person.id === id);
     if (!current) throw new BadRequestException(`Person not found: ${id}`);
-    const merged = { ...current, ...body };
+    const nextName = body.name !== undefined ? body.name.trim() : current.name;
+    if (!nextName) throw new BadRequestException("人员姓名不能为空");
+    const nextPools = body.pool ?? current.pool;
+    const duplicated = this.workspace.people.find((person) =>
+      person.id !== id &&
+      person.name.trim() === nextName &&
+      person.pool.some((mode) => nextPools.includes(mode))
+    );
+    if (duplicated) throw new BadRequestException(`同一人员池内已存在姓名为“${nextName}”的人员`);
+    const oldName = current.name;
+    const nameChanged = oldName.trim() !== nextName;
+    const merged = { ...current, ...body, name: nextName };
     const tagLibrary = this.effectiveTagLibrary();
     const next = body.tagIds ? applyPersonTagIds(merged, body.tagIds, tagLibrary) : syncPersonTags(merged, tagLibrary);
     this.workspace.people = this.workspace.people.map((person) => (person.id === id ? next : person));
+    const syncSummary = nameChanged ? this.syncPersonNameReferences(id, oldName, nextName) : { projectMaintainerRefs: 0, taskAssigneeRefs: 0, decisionLogRefs: 0 };
     this.rosterConfirmed = false;
     this.ruleValidationRun = null;
     this.resyncTags();
-    return this.workspace.people.find((person) => person.id === id) ?? next;
+    return {
+      ...(this.workspace.people.find((person) => person.id === id) ?? next),
+      syncSummary
+    };
+  }
+
+  private syncPersonNameReferences(personId: string, oldName: string, nextName: string) {
+    const oldNameUnique = this.workspace.people.filter((person) => person.name.trim() === oldName.trim()).length === 0;
+    const touchedProjects = new Set<string>();
+    this.workspace.projects = this.workspace.projects.map((project) => {
+      let nextProject = project;
+      const patch: Partial<Project> = {};
+      if (project.onsiteMaintainerId === personId) patch.onsiteMaintainerName = nextName;
+      if (project.offsiteMaintainerId === personId) patch.offsiteMaintainerName = nextName;
+      if (!project.onsiteMaintainerId && oldNameUnique && project.onsiteMaintainerName === oldName) {
+        patch.onsiteMaintainerId = personId;
+        patch.onsiteMaintainerName = nextName;
+      }
+      if (!project.offsiteMaintainerId && oldNameUnique && project.offsiteMaintainerName === oldName) {
+        patch.offsiteMaintainerId = personId;
+        patch.offsiteMaintainerName = nextName;
+      }
+      if (Object.keys(patch).length) {
+        touchedProjects.add(project.id);
+        nextProject = { ...project, ...patch };
+      }
+      return nextProject;
+    });
+
+    let taskAssigneeRefs = 0;
+    let decisionLogRefs = 0;
+    for (const run of [...this.runs.values()]) {
+      if (isRunLocked(run)) continue;
+      let changed = false;
+      const tasks = run.tasks.map((task) => {
+        if (task.assigneeId !== personId) return task;
+        taskAssigneeRefs += 1;
+        changed = true;
+        return { ...task, assigneeName: nextName };
+      });
+      const decisionLogs = run.decisionLogs.map((log) => {
+        if (log.output.assigneeId !== personId || log.output.assigneeName === nextName) return log;
+        decisionLogRefs += 1;
+        changed = true;
+        return {
+          ...log,
+          output: {
+            ...log.output,
+            assigneeName: nextName
+          }
+        };
+      });
+      if (changed) this.replaceRun({ ...run, tasks, decisionLogs });
+    }
+
+    return {
+      projectMaintainerRefs: touchedProjects.size,
+      taskAssigneeRefs,
+      decisionLogRefs
+    };
   }
 
   bulkPersonTags(body: { personIds: string[]; tagIds: string[]; mode: "add" | "remove" }) {
@@ -974,23 +1091,29 @@ export class WorkspaceService {
     if (this.ruleValidationRun?.id === run.id) this.ruleValidationRun = run;
   }
 
-  generate(mode: AssigneePoolMode = "sampleMaintainers", runType: "official" | "what_if" = "official") {
-    if (runType === "official" && !this.workspace.planningYear.canGenerateOfficial) {
+  generate(mode: AssigneePoolMode = "sampleMaintainers", runType: "official" | "what_if" = "official", planCycle: PlanCycle = "annual") {
+    const isAnnual = planCycle === "annual";
+    if (runType === "official" && isAnnual && !this.workspace.planningYear.canGenerateOfficial) {
       throw new BadRequestException("年度数据准备闸门未全部通过，不能生成正式排期");
     }
-    if (runType === "official" && !this.publishCandidateRun().audit.publishable) {
+    if (runType === "official" && !isAnnual && !this.workspace.planningYear.canGenerateSandbox) {
+      throw new BadRequestException("项目或人员准备未通过，不能生成新增项目计划");
+    }
+    if (runType === "official" && isAnnual && !this.publishCandidateRun().audit.publishable) {
       throw new BadRequestException("当前候选方案仍有硬阻断，不能生成正式排期");
     }
     if (runType === "what_if" && !this.workspace.planningYear.canGenerateSandbox) {
       throw new BadRequestException("项目或人员准备未通过，不能生成沙盘试算");
     }
+    const selectedProjects = this.projectsForPlanCycle(planCycle, this.workspace.planningYear.year);
     const run = generateRun(
-      { year: 2026, scope: "full_year" },
-      this.workspace.projects,
+      { year: this.workspace.planningYear.year, scope: "full_year" },
+      selectedProjects,
       {
         people: this.workspace.people,
         assigneePoolMode: mode,
         runType,
+        planCycle,
         ruleset: this.publishedRuleSet,
         now: new Date().toISOString()
       }
@@ -1002,9 +1125,9 @@ export class WorkspaceService {
     return run;
   }
 
-  generateForPlanningYear(year = 2026, mode: AssigneePoolMode = "sampleMaintainers", runType: "official" | "what_if" = "official") {
+  generateForPlanningYear(year = 2026, mode: AssigneePoolMode = "sampleMaintainers", runType: "official" | "what_if" = "official", planCycle: PlanCycle = "annual") {
     this.planningYear(year);
-    return this.generate(mode, runType);
+    return this.generate(mode, runType, planCycle);
   }
 
   publishRun(id: string) {
@@ -1170,7 +1293,28 @@ export class WorkspaceService {
     const tagLibrary = this.effectiveTagLibrary();
     this.workspace.projects = this.workspace.projects.map((project) => syncProjectTags(project, tagLibrary));
     this.workspace.people = this.workspace.people.map((person) => syncPersonTags(person, tagLibrary));
+    if (!this.ruleValidationRun) this.refreshCurrentCandidateRun();
     this.rebuildPlanning();
+  }
+
+  private refreshCurrentCandidateRun() {
+    const current = this.workspace.currentRun;
+    const planCycle = current.planCycle ?? "annual";
+    const selectedProjects = this.projectsForPlanCycle(planCycle, this.workspace.planningYear.year);
+    const run = generateRun(
+      { year: this.workspace.planningYear.year, scope: "full_year" },
+      selectedProjects,
+      {
+        people: this.workspace.people,
+        assigneePoolMode: this.workspace.planningYear.rosterVersion.poolMode,
+        runType: current.runType,
+        planCycle,
+        ruleset: this.publishedRuleSet,
+        now: new Date().toISOString()
+      }
+    );
+    this.workspace.currentRun = run;
+    this.runs.set(run.id, run);
   }
 
   private rebuildPlanning() {

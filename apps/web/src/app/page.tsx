@@ -9,6 +9,7 @@ import {
   type DecisionResult,
   type FrequencyValue,
   type IssueBoard,
+  type PlanCycle,
   type Person,
   type PendingRuleDecision,
   type PlanningYearWorkspace,
@@ -313,11 +314,29 @@ type GenerationState = {
   open: boolean;
   status: "idle" | "running" | "success" | "error";
   step: number;
+  planCycle: PlanCycle;
   result: SchedulingRun | null;
   error: string | null;
 };
 
 const generationSteps = ["确认准备状态", "计算排期方案", "生成完成"];
+const planCycleUi: Record<PlanCycle, { title: string; button: string; helper: string }> = {
+  annual: {
+    title: "年度检查计划",
+    button: "生成年度检查计划",
+    helper: "每年1月结合上年度项目资料生成，外部/协同B原则上含1次非现场。"
+  },
+  q1_new: {
+    title: "一季度新增项目计划",
+    button: "生成一季度新增计划",
+    helper: "当年4月生成，覆盖授信开始日在1-3月的新增项目。"
+  },
+  h1_new: {
+    title: "上半年新增项目计划",
+    button: "生成上半年新增计划",
+    helper: "当年7月生成，覆盖授信开始日在1-6月且未进入一季度计划的新增项目。"
+  }
+};
 
 const wait = (ms: number) => new Promise((resolve) => window.setTimeout(resolve, ms));
 
@@ -1120,6 +1139,9 @@ type ProjectSchedulingReadiness = {
   canFreeze: boolean;
 };
 
+type ProjectSaveState = "idle" | "saving" | "success" | "error";
+type ProjectPostSaveNextAction = "freeze_projects" | "continue_fields" | "none";
+
 type EnergyFieldKey = "gridConnected" | "accountMonitored" | "repayClean3y";
 type EnergyMissingFilter = "any" | EnergyFieldKey;
 type EnergyBulkValue = "keep" | "true" | "false";
@@ -1178,6 +1200,21 @@ const projectSchedulingReadiness = (project: Project): ProjectSchedulingReadines
     frequencyBasis: projectFrequencyBasis(project),
     canFreeze: missingFields.length === 0
   };
+};
+
+const validateProjectDraft = (project: Project) => {
+  const countFields: Array<[string, number | null | undefined]> = [
+    ["集团旗下存量客户数", project.memberCount],
+    ["担保人/母公司旗下存量客户数", project.relatedPartyStockCount]
+  ];
+  const invalid = countFields.find(([, value]) => value !== null && value !== undefined && (!Number.isInteger(value) || value < 0));
+  return invalid ? `${invalid[0]}必须填写为非负整数。` : null;
+};
+
+const projectSavePayload = (project: Project): Partial<Project> => {
+  const payload: Partial<Project> = { ...project };
+  delete payload.tagIds;
+  return payload;
 };
 
 const responsibilityRoleNames = (person: Person) =>
@@ -1818,13 +1855,14 @@ function ReadinessCenter({
   tagCoverage: TagCoverageSummary;
   routeState: RouteState;
   generationBusy: boolean;
-  onGenerateOfficial: () => void;
+  onGenerateOfficial: (planCycle: PlanCycle) => void;
   onNavigate: (view: View, params?: RouteState) => void;
 }) {
   const passedCount = planning.readiness.filter((gate) => gate.passed).length;
   const officialStatus = releaseStatus(run, planning);
   const firstTodo = buildReleaseTodos(issueBoard)[0];
   const canGenerateOfficialRun = planning.canGenerateOfficial && run.audit.publishable;
+  const canGeneratePlan = (planCycle: PlanCycle) => planCycle === "annual" ? canGenerateOfficialRun : planning.canGenerateSandbox;
   const prepSummaryRef = useRef<HTMLDivElement | null>(null);
   const navigatePrepSummary = () => {
     if (typeof window !== "undefined") {
@@ -1849,10 +1887,21 @@ function ReadinessCenter({
           </div>
         </div>
         <div className="hero-actions">
-          <button className="button primary generate-cta" disabled={!canGenerateOfficialRun || generationBusy} onClick={onGenerateOfficial} type="button">
-            <Sparkles size={15} />
-            {generationBusy ? "正在生成..." : "生成正式排期"}
-          </button>
+          <div className="generation-entry-list">
+            {(Object.keys(planCycleUi) as PlanCycle[]).map((planCycle) => (
+              <button
+                className={`button ${planCycle === "annual" ? "primary" : ""} generate-cta`}
+                disabled={!canGeneratePlan(planCycle) || generationBusy}
+                key={planCycle}
+                onClick={() => onGenerateOfficial(planCycle)}
+                title={planCycleUi[planCycle].helper}
+                type="button"
+              >
+                <Sparkles size={15} />
+                {generationBusy ? "正在生成..." : planCycleUi[planCycle].button}
+              </button>
+            ))}
+          </div>
           {firstTodo ? (
             <ViewAction view={firstTodo.target.view} params={firstTodo.target.params} onNavigate={onNavigate}>
               <AlertTriangle size={15} />
@@ -1937,13 +1986,14 @@ function GenerationProgressOverlay({
 }) {
   if (!state.open) return null;
   const run = state.result;
+  const planMeta = planCycleUi[state.planCycle];
   return (
     <div className="generation-backdrop" role="presentation">
       <section className="generation-dialog" role="dialog" aria-modal="true" aria-label="生成正式排期">
         <div className="generation-head">
           <div>
-            <h2>{state.status === "success" ? "正式排期草案已生成" : state.status === "error" ? "生成排期失败" : "正在生成正式排期"}</h2>
-            <p>系统按项目池、人员池和规则口径生成年度检查任务。</p>
+            <h2>{state.status === "success" ? `${planMeta.title}草案已生成` : state.status === "error" ? "生成排期失败" : `正在生成${planMeta.title}`}</h2>
+            <p>{planMeta.helper} 自动生成后先进入待人工审核。</p>
           </div>
           {state.status !== "running" ? (
             <button className="icon-button" aria-label="关闭生成面板" onClick={onClose} type="button">
@@ -1962,7 +2012,7 @@ function GenerationProgressOverlay({
         {state.status === "running" ? (
           <div className="generation-note">
             <strong>{generationSteps[state.step]}</strong>
-            <p>{state.step === 0 ? "正在确认项目、人员、规则准备状态。" : "正在计算规则频次、人员匹配和时间约束。"}</p>
+            <p>{state.step === 0 ? "正在确认项目、人员、规则准备状态。" : "正在计算计划范围、规则频次、人员匹配和时间约束。"}</p>
           </div>
         ) : null}
         {state.status === "success" && run ? (
@@ -1970,9 +2020,11 @@ function GenerationProgressOverlay({
             <div className="generation-result-grid">
               <div><span>项目总数</span><strong>{run.audit.inputProjects}</strong></div>
               <div><span>任务数</span><strong>{run.tasks.length}</strong></div>
+              <div><span>审核状态</span><strong>{labelMaps.reviewStatus[run.reviewStatus ?? "needs_review"]}</strong></div>
               <div><span>待人工</span><strong>{run.audit.pendingManual}</strong></div>
               <div><span>硬冲突</span><strong>{run.audit.hardConflicts}</strong></div>
             </div>
+            <p className="form-hint">自动生成不等于发布，请在排期页审核并按需调整后再发布。</p>
             {run.audit.pendingManual ? <p className="form-hint">仍有 {run.audit.pendingManual} 项待人工提示，已进入排期待办队列。</p> : null}
             <div className="inline-actions generation-actions">
               <button className="button primary" onClick={onViewSchedule} type="button">
@@ -2047,7 +2099,12 @@ function ProjectHandlingDrawer({
   activeRequirement,
   activeSection,
   validationMessage,
+  saveState,
+  postSaveNextAction,
+  canFreezeProjectPool,
+  missingFieldProjectCount,
   onClose,
+  onFreezeProjects,
   onSave,
   onSaveAndValidate,
   onUpdate,
@@ -2066,7 +2123,12 @@ function ProjectHandlingDrawer({
   activeRequirement: ProjectFieldRequirement | null;
   activeSection: ProjectFieldSection | null;
   validationMessage: string;
+  saveState: ProjectSaveState;
+  postSaveNextAction: ProjectPostSaveNextAction;
+  canFreezeProjectPool: boolean;
+  missingFieldProjectCount: number;
   onClose: () => void;
+  onFreezeProjects: () => void | Promise<void>;
   onSave: () => void | Promise<void>;
   onSaveAndValidate: () => void | Promise<void>;
   onUpdate: (patch: Partial<Project>) => void;
@@ -2093,6 +2155,8 @@ function ProjectHandlingDrawer({
 
   if (!open || !project || !readiness) return null;
   const statusClass = readiness.status === "ready" ? "success-chip" : readiness.status === "missing_fields" ? "danger-chip" : "";
+  const isSaving = saveState === "saving";
+  const messageTone = saveState === "error" ? "error" : postSaveNextAction === "freeze_projects" || isSaving ? "warn" : "success";
 
   return (
     <div className="project-drawer-layer">
@@ -2105,9 +2169,9 @@ function ProjectHandlingDrawer({
             <p>项目编号 {project.id}｜{project.groupName ?? "无归属集团"}｜{project.dept || "业务部门待补"}</p>
           </div>
           <div className="inline-actions">
-            <button className="button primary" onClick={onSaveAndValidate} type="button">保存并校验</button>
-            <button className="button" onClick={onSave} type="button">保存</button>
-            <button className="button" onClick={onClose} type="button">收起</button>
+            <button className="button primary" disabled={isSaving} onClick={onSaveAndValidate} type="button">{isSaving ? "保存中..." : "保存并校验"}</button>
+            <button className="button" disabled={isSaving} onClick={onSave} type="button">保存</button>
+            <button className="button" disabled={isSaving} onClick={onClose} type="button">收起</button>
           </div>
         </header>
         <div className="project-drawer-summary">
@@ -2130,7 +2194,7 @@ function ProjectHandlingDrawer({
               <div><span>责任人</span><strong>现场 {project.onsiteMaintainerName ?? "待维护"} / 非现场 {project.offsiteMaintainerName ?? "待维护"}</strong></div>
             </div>
           </div>
-          {validationMessage ? <div className="action-message success">{validationMessage}</div> : null}
+          {validationMessage ? <div className={`action-message ${messageTone}`}>{validationMessage}</div> : null}
           {readiness.missingFields.length ? (
             <div className="requirement-guide">
               <div>
@@ -2149,8 +2213,17 @@ function ProjectHandlingDrawer({
             <div className="requirement-guide success">
               <div>
                 <strong>项目字段完整</strong>
-                <p>本项目已经满足排期规则需要的项目字段。</p>
+                <p>
+                  {postSaveNextAction === "freeze_projects"
+                    ? canFreezeProjectPool
+                      ? "本项目已经满足排期规则需要的项目字段，下一步请重新冻结项目池。"
+                      : `本项目字段已完整，仍有 ${missingFieldProjectCount} 个项目字段待补，处理完后再冻结项目池。`
+                    : "本项目已经满足排期规则需要的项目字段。"}
+                </p>
               </div>
+              {postSaveNextAction === "freeze_projects" ? (
+                <button className="button primary" disabled={isSaving || !canFreezeProjectPool} onClick={onFreezeProjects} type="button">冻结项目池</button>
+              ) : null}
             </div>
           )}
           {ruleImpacts.length ? (
@@ -2205,8 +2278,8 @@ function ProjectHandlingDrawer({
                   <label className={`field-label ${isFieldHighlighted("hospitalType") ? "field-label-missing" : ""}`}>医院类型<select ref={setFieldRef("hospitalType")} className="select" value={project.hospitalType ?? ""} onChange={(event) => onUpdate({ hospitalType: event.target.value ? event.target.value as Project["hospitalType"] : null })}><option value="">非医院/待维护</option><option value="public_hospital">公立医院</option><option value="private_hospital">民营医院</option></select></label>
                   <label>初始敞口<input className="search" type="number" value={project.exposureInit} onChange={(event) => onUpdate({ exposureInit: Number(event.target.value) })} /></label>
                   <label className={`field-label ${isFieldHighlighted("termHalf") ? "field-label-missing" : ""}`}>项目中期<input ref={setFieldRef("termHalf")} className="search" type="date" value={project.termHalf ?? ""} onChange={(event) => onUpdate({ termHalf: event.target.value || null })} /></label>
-                  <label className={`field-label ${isFieldHighlighted("memberCount") ? "field-label-missing" : ""}`}>集团旗下存量客户数<input ref={setFieldRef("memberCount")} className="search" type="number" value={project.memberCount ?? ""} onChange={(event) => onUpdate({ memberCount: event.target.value === "" ? null : Number(event.target.value) })} /></label>
-                  <label className={`field-label ${isFieldHighlighted("relatedPartyStockCount") ? "field-label-missing" : ""}`}>担保人/母公司旗下存量客户数<input ref={setFieldRef("relatedPartyStockCount")} className="search" type="number" value={project.relatedPartyStockCount ?? ""} onChange={(event) => onUpdate({ relatedPartyStockCount: event.target.value === "" ? null : Number(event.target.value) })} /></label>
+                  <label className={`field-label ${isFieldHighlighted("memberCount") ? "field-label-missing" : ""}`}>集团旗下存量客户数<input ref={setFieldRef("memberCount")} className="search" min={0} step={1} type="number" value={project.memberCount ?? ""} onChange={(event) => onUpdate({ memberCount: event.target.value === "" ? null : Number(event.target.value) })} /></label>
+                  <label className={`field-label ${isFieldHighlighted("relatedPartyStockCount") ? "field-label-missing" : ""}`}>担保人/母公司旗下存量客户数<input ref={setFieldRef("relatedPartyStockCount")} className="search" min={0} step={1} type="number" value={project.relatedPartyStockCount ?? ""} onChange={(event) => onUpdate({ relatedPartyStockCount: event.target.value === "" ? null : Number(event.target.value) })} /></label>
                   <label className={`field-label ${isFieldHighlighted("gridConnected") ? "field-label-missing" : ""}`}>并网情况<select ref={setFieldRef("gridConnected")} className="select" value={project.gridConnected === null ? "" : String(project.gridConnected)} onChange={(event) => onUpdate({ gridConnected: event.target.value === "" ? null : event.target.value === "true" })}><option value="">待维护</option><option value="true">是</option><option value="false">否</option></select></label>
                   <label className={`field-label ${isFieldHighlighted("accountMonitored") ? "field-label-missing" : ""}`}>账户监管<select ref={setFieldRef("accountMonitored")} className="select" value={project.accountMonitored === null ? "" : String(project.accountMonitored)} onChange={(event) => onUpdate({ accountMonitored: event.target.value === "" ? null : event.target.value === "true" })}><option value="">待维护</option><option value="true">是</option><option value="false">否</option></select></label>
                   <label className={`field-label ${isFieldHighlighted("repayClean3y") ? "field-label-missing" : ""}`}>近三年还款正常<select ref={setFieldRef("repayClean3y")} className="select" value={project.repayClean3y === null ? "" : String(project.repayClean3y)} onChange={(event) => onUpdate({ repayClean3y: event.target.value === "" ? null : event.target.value === "true" })}><option value="">待维护</option><option value="true">是</option><option value="false">否</option></select></label>
@@ -2319,6 +2392,9 @@ function ProjectInputView({
   const [activeRequirementKey, setActiveRequirementKey] = useState<string | null>(null);
   const [activeRequirementRevealToken, setActiveRequirementRevealToken] = useState(0);
   const [validationMessage, setValidationMessage] = useState("");
+  const [projectSaveState, setProjectSaveState] = useState<ProjectSaveState>("idle");
+  const [postSaveNextAction, setPostSaveNextAction] = useState<ProjectPostSaveNextAction>("none");
+  const [projectActionMessage, setProjectActionMessage] = useState("");
   const [bulkDeleteMessage, setBulkDeleteMessage] = useState("");
   const [energyBulkMessage, setEnergyBulkMessage] = useState("");
   const [openProjectSections, setOpenProjectSections] = useState<ProjectFieldSection[]>(coreProjectFieldSections);
@@ -2389,6 +2465,8 @@ function ProjectInputView({
     setOpenProjectSections(coreProjectFieldSections);
     if (requirementKey && targetRequirement) setActiveRequirementRevealToken((current) => current + 1);
     setValidationMessage("");
+    setProjectSaveState("idle");
+    setPostSaveNextAction("none");
     if (typeof window !== "undefined") {
       window.history.pushState(null, "", viewHref("projectInput", { project: project.id, field: requirementKey ?? undefined, projectStatus: statusFilter, section: "projectTable" }));
     }
@@ -2431,26 +2509,54 @@ function ProjectInputView({
     setOpenProjectSections((current) => [...new Set([...current, requirement.section])]);
     setActiveRequirementRevealToken((current) => current + 1);
   };
+  const persistProjectDraft = async () => {
+    if (!draft) return null;
+    const validationError = validateProjectDraft(draft);
+    if (validationError) {
+      setProjectSaveState("error");
+      setPostSaveNextAction("none");
+      setValidationMessage(validationError);
+      return null;
+    }
+    setProjectSaveState("saving");
+    setPostSaveNextAction("none");
+    setValidationMessage("正在保存并重新校验项目字段...");
+    try {
+      const saved = await request<Project>(`/projects/${draft.id}`, { method: "PATCH", body: JSON.stringify(projectSavePayload(draft)) });
+      suppressedProjectRouteRef.current = projectRouteKey(saved.id, routeState.field ?? activeRequirementKey);
+      setProjectSaveState("success");
+      return saved;
+    } catch (error) {
+      setProjectSaveState("error");
+      setPostSaveNextAction("none");
+      setValidationMessage(error instanceof Error ? error.message : "保存失败，请稍后重试。");
+      return null;
+    }
+  };
   const saveDraft = async () => {
     if (!draft) return;
-    await request(`/projects/${draft.id}`, { method: "PATCH", body: JSON.stringify(draft) });
-    setIsProjectDrawerOpen(false);
-    setDraft(null);
+    const saved = await persistProjectDraft();
+    if (!saved) return;
+    setProjectActionMessage("项目信息已保存，项目池需重新冻结后再生成或发布排期。");
+    closeProjectDrawer();
   };
   const saveDraftAndValidate = async () => {
     if (!draft) return;
-    const saved = await request<Project>(`/projects/${draft.id}`, { method: "PATCH", body: JSON.stringify(draft) });
+    const saved = await persistProjectDraft();
+    if (!saved) return;
     const nextReadiness = projectSchedulingReadiness(saved);
     const nextRequirement = nextReadiness.fieldRequirements[0] ?? null;
     setDraft(saved);
     setActiveRequirementKey(nextRequirement?.key ?? null);
     if (nextRequirement) {
+      setPostSaveNextAction("continue_fields");
       setOpenProjectSections((current) => [...new Set([...coreProjectFieldSections, ...current, nextRequirement.section])]);
       setActiveRequirementRevealToken((current) => current + 1);
       setValidationMessage(`已保存。仍需补充：${nextReadiness.missingFields.join("、")}`);
     } else {
+      setPostSaveNextAction("freeze_projects");
       setOpenProjectSections(coreProjectFieldSections);
-      setValidationMessage("项目字段完整，可进入排期判断。");
+      setValidationMessage("项目字段已完整，下一步请重新冻结项目池。");
     }
   };
   const addProject = async () => {
@@ -2479,7 +2585,22 @@ function ProjectInputView({
     }
   };
   const freezeProjects = async () => {
-    await request(`/planning-years/${planning.year}/projects/freeze`, { method: "POST" });
+    try {
+      await request(`/planning-years/${planning.year}/projects/freeze`, { method: "POST" });
+      setProjectActionMessage("项目池已重新冻结，发布状态已按最新项目数据校验。");
+      if (isProjectDrawerOpen) {
+        setProjectSaveState("success");
+        setPostSaveNextAction("none");
+        setValidationMessage("项目池已重新冻结，发布状态已按最新项目数据校验。");
+      }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "冻结项目池失败，请稍后重试。";
+      setProjectActionMessage(message);
+      if (isProjectDrawerOpen) {
+        setProjectSaveState("error");
+        setValidationMessage(message);
+      }
+    }
   };
   const toggleProjectSelection = (projectId: string, checked: boolean) => {
     setSelectedProjectIds((current) => checked ? [...new Set([...current, projectId])] : current.filter((id) => id !== projectId));
@@ -2615,6 +2736,8 @@ function ProjectInputView({
     setIsProjectDrawerOpen(false);
     setDraft(null);
     setValidationMessage("");
+    setProjectSaveState("idle");
+    setPostSaveNextAction("none");
     if (typeof window !== "undefined") {
       window.history.pushState(null, "", viewHref("projectInput", { projectStatus: statusFilter, section: "projectTable" }));
     }
@@ -2735,6 +2858,7 @@ function ProjectInputView({
             </div>
           ) : null}
           {importMessage ? <p className="helper-text">{importMessage}</p> : null}
+          {projectActionMessage ? <div className={`action-message ${projectActionMessage.includes("失败") ? "error" : "warn"}`}>{projectActionMessage}</div> : null}
           {bulkDeleteMessage ? <p className="helper-text">{bulkDeleteMessage}</p> : null}
         </div>
       </section>
@@ -3069,9 +3193,12 @@ function ProjectInputView({
       <ProjectHandlingDrawer
         activeRequirement={activeRequirement}
         activeSection={activeSection}
+        canFreezeProjectPool={missingFieldProjects.length === 0}
         isFieldHighlighted={isFieldHighlighted}
         isSectionOpen={isSectionOpen}
+        missingFieldProjectCount={missingFieldProjects.length}
         onClose={closeProjectDrawer}
+        onFreezeProjects={freezeProjects}
         onFocusRequirement={focusRequirement}
         onSave={saveDraft}
         onSaveAndValidate={saveDraftAndValidate}
@@ -3084,6 +3211,8 @@ function ProjectInputView({
         ruleImpacts={draftRuleImpacts}
         sectionRequirement={sectionRequirement}
         setFieldRef={setFieldRef}
+        saveState={projectSaveState}
+        postSaveNextAction={postSaveNextAction}
         validationMessage={validationMessage}
       />
 
@@ -3725,7 +3854,10 @@ function PeopleHandlingDrawer({
         <header className="people-drawer-header">
           <div>
             <span>人员维护 · {readiness.participationLabel}</span>
-            <h2>{person.name || "未命名人员"}</h2>
+            <label className="people-name-field">
+              <span>人员姓名</span>
+              <input className="search" value={person.name} onChange={(event) => onUpdate({ name: event.target.value })} placeholder="请输入人员姓名" />
+            </label>
             <p>{person.dept || "部门待补"} · {person.baseCity || "城市待补"}</p>
           </div>
           <div className="inline-actions">
@@ -3830,7 +3962,6 @@ function PeopleHandlingDrawer({
           <details className={`policy-editor-section ${needsBasic ? "active-requirement-section" : ""}`} open={needsBasic}>
             <summary className="policy-editor-heading"><span>基础信息</span><strong>人员身份与生效状态</strong></summary>
             <div className="form-grid">
-              <label>姓名<input className="search" value={person.name} onChange={(event) => onUpdate({ name: event.target.value })} /></label>
               <label>城市<input className="search" value={person.baseCity} onChange={(event) => onUpdate({ baseCity: event.target.value })} /></label>
               <label>部门<input className="search" value={person.dept} onChange={(event) => onUpdate({ dept: event.target.value })} /></label>
               <label>生效日<input className="search" type="date" value={person.activeFrom ?? ""} onChange={(event) => onUpdate({ activeFrom: event.target.value || null })} /></label>
@@ -3859,6 +3990,13 @@ function PeopleInputView({
   routeState: RouteState;
   request: WorkspaceRequest;
 }) {
+  type PersonUpdateResponse = Person & {
+    syncSummary?: {
+      projectMaintainerRefs: number;
+      taskAssigneeRefs: number;
+      decisionLogRefs: number;
+    };
+  };
   const [poolFilter, setPoolFilter] = useState<PersonPoolFilter>(planning.rosterVersion.poolMode);
   const [query, setQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState<PersonReadinessFilter>("all");
@@ -3888,28 +4026,57 @@ function PeopleInputView({
     if (!selectedPerson) return;
     setSelectedPerson(syncPersonTags({ ...selectedPerson, ...patch }, tagLibrary));
   };
+  const personSyncMessage = (summary?: PersonUpdateResponse["syncSummary"]) => {
+    if (!summary) return "已保存。";
+    if (summary.projectMaintainerRefs + summary.taskAssigneeRefs + summary.decisionLogRefs === 0) return "已保存。";
+    return `已更新姓名，并同步 ${summary.projectMaintainerRefs} 个项目维护人引用、${summary.taskAssigneeRefs} 个排期任务负责人。`;
+  };
   const saveDraft = async () => {
     if (!selectedPerson) return;
-    await request(`/people/${selectedPerson.id}`, { method: "PATCH", body: JSON.stringify(selectedPerson) });
-    setIsPeopleDrawerOpen(false);
-    setSelectedPerson(null);
+    if (!selectedPerson.name.trim()) {
+      setValidationMessage("人员姓名不能为空。");
+      setIsPeopleDrawerOpen(true);
+      return;
+    }
+    try {
+      const saved = await request<PersonUpdateResponse>(`/people/${selectedPerson.id}`, { method: "PATCH", body: JSON.stringify(selectedPerson) });
+      setSelectedPerson(saved);
+      setValidationMessage(personSyncMessage(saved.syncSummary));
+      setIsPeopleDrawerOpen(true);
+    } catch (error) {
+      setValidationMessage(error instanceof Error ? error.message : "保存失败");
+      setIsPeopleDrawerOpen(true);
+    }
   };
   const saveDraftAndValidate = async () => {
     if (!selectedPerson) return;
-    const saved = await request<Person>(`/people/${selectedPerson.id}`, { method: "PATCH", body: JSON.stringify(selectedPerson) });
+    if (!selectedPerson.name.trim()) {
+      setValidationMessage("人员姓名不能为空。");
+      setIsPeopleDrawerOpen(true);
+      return;
+    }
+    let saved: PersonUpdateResponse;
+    try {
+      saved = await request<PersonUpdateResponse>(`/people/${selectedPerson.id}`, { method: "PATCH", body: JSON.stringify(selectedPerson) });
+    } catch (error) {
+      setValidationMessage(error instanceof Error ? error.message : "保存失败");
+      setIsPeopleDrawerOpen(true);
+      return;
+    }
     const readiness = personSchedulingReadiness(saved, projects, poolFilter, planning.year);
     setSelectedPerson(saved);
     setIsPeopleDrawerOpen(true);
+    const syncMessage = personSyncMessage(saved.syncSummary);
     if (readiness.fieldRequirements.length) {
-      setValidationMessage(`已保存。仍需补充：${readiness.missingFields.join("、")}`);
+      setValidationMessage(`${syncMessage} 仍需补充：${readiness.missingFields.join("、")}`);
     } else if (readiness.status === "needs_capability") {
-      setValidationMessage(`已保存。建议继续完善：${readiness.capabilityNotes.join("、")}`);
+      setValidationMessage(`${syncMessage} 建议继续完善：${readiness.capabilityNotes.join("、")}`);
     } else if (!readiness.inSelectedPool) {
-      setValidationMessage("已保存。该人员不在当前人员池。");
+      setValidationMessage(`${syncMessage} 该人员不在当前人员池。`);
     } else if (!readiness.activeForYear) {
-      setValidationMessage("已保存。该人员未在本年度生效，暂不参与排期。");
+      setValidationMessage(`${syncMessage} 该人员未在本年度生效，暂不参与排期。`);
     } else {
-      setValidationMessage("人员字段完整，可排期。");
+      setValidationMessage(`${syncMessage} 人员字段完整，可排期；请重新确认人员信息。`);
     }
   };
   const addPerson = async () => {
@@ -6875,10 +7042,14 @@ function DecisionDrawer({
         </div>
         <p>{nextAction}</p>
         <div className="schedule-conclusion-metrics">
+          <div><span>计划来源</span><strong>{labelMaps.planCycle[run.planCycle ?? "annual"]}</strong></div>
+          <div><span>计划窗口</span><strong>{run.planPeriod.windowStart && run.planPeriod.windowEnd ? `${run.planPeriod.windowStart} 至 ${run.planPeriod.windowEnd}` : "全年"}</strong></div>
+          <div><span>是否新增</span><strong>{project?.creditStart?.startsWith(`${run.planPeriod.year}-`) ? "当年新增" : "存量项目"}</strong></div>
+          <div><span>剩余敞口</span><strong>{project ? `${(project.exposureBalance / 100_000_000).toFixed(2)} 亿` : "-"}</strong></div>
           <div><span>现场次数</span><strong>{onsiteTasks.length} 次</strong></div>
           <div><span>非现场次数</span><strong>{offsiteTasks.length} 次</strong></div>
           <div><span>负责人</span><strong>{owners}</strong></div>
-          <div><span>计划窗口</span><strong>{windows.length ? windows.join("；") : tasks.length ? "待人工确认" : "不生成任务"}</strong></div>
+          <div><span>执行窗口</span><strong>{windows.length ? windows.join("；") : tasks.length ? "待人工确认" : "不生成任务"}</strong></div>
         </div>
       </div>
 
@@ -7419,6 +7590,11 @@ function ScheduleView({
 
   return (
     <div className="stack">
+      <div className={`action-message ${run.reviewStatus === "reviewed" ? "success" : "warn"}`}>
+        {labelMaps.planCycle[run.planCycle ?? "annual"]} · {labelMaps.reviewStatus[run.reviewStatus ?? "needs_review"]}
+        {run.planPeriod.windowStart && run.planPeriod.windowEnd ? ` · 覆盖 ${run.planPeriod.windowStart} 至 ${run.planPeriod.windowEnd}` : " · 覆盖全年"}
+        {run.reviewStatus === "needs_review" ? "。自动生成不等于发布，请审核后按需调整。" : "。已完成业务审核。"}
+      </div>
       {routeState.run ? (
         <div className={`action-message ${editState.editable ? "success" : "warn"}`}>
           {editState.editable
@@ -7639,12 +7815,14 @@ function ArchiveView({
                         <div className="archive-cell-stack">
                           <strong>{run.audit.inputProjects} 项目</strong>
                           <span>{run.tasks.length} 任务</span>
+                          <span>{labelMaps.planCycle[run.planCycle ?? "annual"]}</span>
                         </div>
                       </td>
                       <td>
                         <div className="archive-cell-stack">
                           <strong>{run.audit.pendingManual} 待人工</strong>
                           <span>{run.audit.hardConflicts} 硬冲突</span>
+                          <span>{labelMaps.reviewStatus[run.reviewStatus ?? "needs_review"]}</span>
                         </div>
                       </td>
                       <td>{editState.latestEndDate ?? "无计划结束日"}</td>
@@ -7824,7 +8002,8 @@ function ExportView({ run, onNavigate }: { run: SchedulingRun; onNavigate: (view
                 <p>{sheet.note}</p>
                 <div className="report-meta">
                   <span>{sheet.audience}</span>
-                  <span>{run.planPeriod.year} 年度</span>
+                  <span>{labelMaps.planCycle[run.planCycle ?? "annual"]}</span>
+                  <span>{labelMaps.reviewStatus[run.reviewStatus ?? "needs_review"]}</span>
                 </div>
               </div>
               <button
@@ -7844,7 +8023,7 @@ function ExportView({ run, onNavigate }: { run: SchedulingRun; onNavigate: (view
       <section className="panel export-summary-panel">
         <div className="section-title">
           <h2>摘要口径</h2>
-          <span>{run.planPeriod.year} 年度</span>
+          <span>{labelMaps.planCycle[run.planCycle ?? "annual"]} · {labelMaps.reviewStatus[run.reviewStatus ?? "needs_review"]}</span>
         </div>
         <div className="audit-grid compact-grid padded">
           <MetricAction href={viewHref("projectInput", { projectStatus: "all", section: "projectTable" })} label="项目总数" onClick={(event) => { event.preventDefault(); onNavigate("projectInput", { projectStatus: "all", section: "projectTable" }); }} value={run.audit.inputProjects} />
@@ -7907,7 +8086,7 @@ export default function Home() {
   const [routeState, setRouteState] = useState<RouteState>({});
   const [selectedProjectId, setSelectedProjectId] = useState("P001");
   const [hydrated, setHydrated] = useState(false);
-  const [generation, setGeneration] = useState<GenerationState>({ open: false, status: "idle", step: 0, result: null, error: null });
+  const [generation, setGeneration] = useState<GenerationState>({ open: false, status: "idle", step: 0, planCycle: "annual", result: null, error: null });
   const navigateTo = (nextView: View, params: RouteState = {}) => {
     const shouldScroll = nextView !== view;
     setView(nextView);
@@ -7945,25 +8124,26 @@ export default function Home() {
   const officialStatus = releaseStatus(run, planning);
   const generationBusy = generation.open && generation.status === "running";
 
-  const generateOfficialRun = async () => {
+  const generateOfficialRun = async (planCycle: PlanCycle = "annual") => {
     if (generationBusy) return;
-    setGeneration({ open: true, status: "running", step: 0, result: null, error: null });
+    setGeneration({ open: true, status: "running", step: 0, planCycle, result: null, error: null });
     try {
       await wait(400);
       setGeneration((current) => ({ ...current, step: 1 }));
       const generated = await request<SchedulingRun>(`/planning-years/${planning.year}/runs/generate`, {
         method: "POST",
-        body: JSON.stringify({ runType: "official", assigneePoolMode: planning.rosterVersion.poolMode })
+        body: JSON.stringify({ runType: "official", assigneePoolMode: planning.rosterVersion.poolMode, planCycle })
       });
-      setGeneration({ open: true, status: "running", step: 2, result: generated, error: null });
+      setGeneration({ open: true, status: "running", step: 2, planCycle, result: generated, error: null });
       await wait(550);
-      setGeneration({ open: true, status: "success", step: 2, result: generated, error: null });
+      setGeneration({ open: true, status: "success", step: 2, planCycle, result: generated, error: null });
       navigateTo("schedule", { run: generated.id, section: "scheduleMatrix" });
     } catch (error) {
       setGeneration({
         open: true,
         status: "error",
         step: 1,
+        planCycle,
         result: null,
         error: error instanceof Error ? readableApiError(error.message) : "生成正式排期失败"
       });

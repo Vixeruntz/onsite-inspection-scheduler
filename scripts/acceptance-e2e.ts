@@ -112,12 +112,11 @@ const requiredTagCodes = [
 ];
 
 const requiredAssigneeReasons = [
-  "A-1 长期负责项目",
   "A-1 长期负责集团",
-  "A-1 长期负责集团缺失，需人工确认",
+  "A-1 同集团原维护人",
   "A-2 直租专员",
   "A-2 问题项目专员",
-  "A-3 历史维护人",
+  "A-3 Excel原维护人",
   "A-4 负荷参考"
 ];
 
@@ -284,14 +283,16 @@ const main = async () => {
   assertCheck(
     checks,
     "fixture-matrix",
-    matrix.length === 24 &&
-      matrix.some((row) => row.projectId === "T07" && row.frequencyRule === "P1" && row.issueKind === "rule_gap" && row.actionTarget === "规则维护") &&
+    matrix.length === 25 &&
+      matrix.some((row) => row.projectId === "T07" && row.frequencyRule === "R15" && row.issueKind === "manual_confirm" && row.actionTarget === "排期方案") &&
       matrix.some((row) => row.projectId === "T08" && row.frequencyRule === "R3" && row.issueKind === "manual_confirm" && row.actionTarget === "排期方案") &&
+      matrix.some((row) => row.projectId === "T09" && row.frequencyRule === "R4" && row.issueKind === "manual_confirm" && row.actionTarget === "排期方案") &&
       matrix.some((row) => row.projectId === "T14" && row.frequencyRule === "P5" && row.issueKind === "project_data_gap" && row.actionTarget === "项目维护") &&
-      matrix.some((row) => row.projectId === "T16" && row.frequencyRule === "P4" && row.issueKind === "rule_gap" && row.actionTarget === "规则维护") &&
-      matrix.some((row) => row.projectId === "T21" && row.frequencyRule === "P2" && row.issueKind === "rule_gap") &&
-      matrix.some((row) => row.projectId === "T23" && row.frequencyRule === "P6" && row.issueKind === "project_data_gap") &&
-      matrix.some((row) => row.projectId === "T24" && row.frequencyRule === "P7" && row.issueKind === "rule_gap"),
+      matrix.some((row) => row.projectId === "T16" && row.frequencyRule === "R11" && row.issueKind === "none") &&
+      matrix.some((row) => row.projectId === "T21" && row.frequencyRule === "R6" && row.issueKind === "none") &&
+      matrix.some((row) => row.projectId === "T23" && row.frequencyRule === "R11" && row.issueKind === "none") &&
+      matrix.some((row) => row.projectId === "T24" && row.frequencyRule === "P7" && row.issueKind === "manual_confirm") &&
+      matrix.some((row) => row.projectId === "T25" && row.frequencyRule === "R0" && row.onsiteTasks === 2 && row.offsiteTasks === 0),
     `${matrix.length} project rows, issues=${issueBoard.issues.length}`
   );
   assertCheck(
@@ -311,15 +312,14 @@ const main = async () => {
   assertCheck(
     checks,
     "tag-coverage",
-    fixture.projects.length === 24 &&
+    fixture.projects.length === 25 &&
       coverage.projectTagCoverageRate > 0 &&
-      coverage.ruleHitDistribution.P1 === 1 &&
-      coverage.ruleHitDistribution.P2 === 1 &&
-      coverage.ruleHitDistribution.P3 === 1 &&
-      coverage.ruleHitDistribution.P4 === 1 &&
       coverage.ruleHitDistribution.P5 === 1 &&
-      coverage.ruleHitDistribution.P6 === 1 &&
       coverage.ruleHitDistribution.P7 === 1 &&
+      coverage.ruleHitDistribution.R0 === 1 &&
+      coverage.ruleHitDistribution.R10 === 2 &&
+      coverage.ruleHitDistribution.R11 === 4 &&
+      coverage.ruleHitDistribution.R15 === 1 &&
       matrix.find((row) => row.projectId === "T13")?.tagCodes.includes("project.group.g-large") === true,
     `projectCoverage=${coverage.projectTagCoverageRate}%, personRelationCoverage=${coverage.personRelationshipCoverageRate}%`
   );
@@ -332,8 +332,9 @@ const main = async () => {
       ["客户类型", ["T08", "T09", "T17", "T18"]],
       ["行业专项", ["T10", "T11", "T12", "T21", "T22"]],
       ["关系匹配", ["T13", "T15", "T19", "T20"]],
-      ["数据缺口", ["T14", "T23"]],
-      ["规则缺口", ["T07", "T16", "T21", "T22", "T24"]]
+      ["数据缺口", ["T14"]],
+      ["人工配置", ["T07", "T08", "T09", "T17", "T24"]],
+      ["逾期规则", ["T25"]]
     ].every(([, ids]) => (ids as string[]).every((id) => matrix.some((row) => row.projectId === id))),
     "business dimensions covered by project ids T01-T24"
   );
@@ -359,61 +360,27 @@ const main = async () => {
   assertCheck(
     checks,
     "rule-suggestions",
-    suggestions.batch.summary.generatedDrafts === 2 &&
-      suggestions.batch.summary.manualSuggestions === 2 &&
-      suggestions.batch.summary.skipped === 3 &&
-      suggestions.batch.ruleSuggestions.some((item) => item.technicalRuleId === "P1") &&
-      suggestions.batch.ruleSuggestions.some((item) => item.technicalRuleId === "P4") &&
+    suggestions.batch.summary.generatedDrafts === 0 &&
+      suggestions.batch.summary.manualSuggestions === 5 &&
+      suggestions.batch.summary.skipped === 0 &&
+      suggestions.batch.ruleSuggestions.length === 0 &&
+      suggestions.batch.manualSuggestions.some((item) => item.projectId === "T07") &&
       suggestions.batch.manualSuggestions.some((item) => item.projectId === "T08") &&
       suggestions.batch.manualSuggestions.some((item) => item.projectId === "T17") &&
-      ["P2", "P3", "P7"].every((ruleId) => suggestions.batch.skippedItems.some((item) => item.technicalRuleId === ruleId)),
+      suggestions.batch.manualSuggestions.some((item) => item.projectId === "T24"),
     `drafts=${suggestions.batch.summary.generatedDrafts}, manual=${suggestions.batch.summary.manualSuggestions}, skipped=${suggestions.batch.summary.skipped ?? 0}`
   );
 
   const fixedProjects: Project[] = fixture.projects.map((project) =>
     project.id === "T14"
       ? syncProjectTags({ ...project, memberCount: 4, tagIds: [] }, fixture.tagLibrary)
-      : project.id === "T23"
-        ? syncProjectTags({ ...project, relatedPartyStockCount: 4, tagIds: [] }, fixture.tagLibrary)
-        : project
+      : project
   );
   const submittedDrafts = [
-    createRuleDecisionDraft("P1", {
-      status: "submitted",
-      onsite: { count: 1, period: "two_years" },
-      offsite: { count: 1, period: "year" },
-      businessNote: "验收：外部小额按两年一次现场，每年一次非现场。",
-      confirmerNote: "验收提交",
-      submittedAt: now
-    }, now),
-    createRuleDecisionDraft("P2", {
-      status: "submitted",
-      onsite: { count: 0, period: "year" },
-      offsite: { count: 1, period: "year" },
-      businessNote: "验收：公立医院小额保留年度非现场检查。",
-      confirmerNote: "验收提交",
-      submittedAt: now
-    }, now),
-    createRuleDecisionDraft("P3", {
-      status: "submitted",
-      onsite: { count: 1, period: "year" },
-      offsite: { count: 1, period: "year" },
-      businessNote: "验收：民营医院沿用普通医院口径。",
-      confirmerNote: "验收提交",
-      submittedAt: now
-    }, now),
-    createRuleDecisionDraft("P4", {
-      status: "submitted",
-      onsite: { count: 1, period: "year" },
-      offsite: { count: 1, period: "year" },
-      businessNote: "验收：保理沿用中额敞口口径。",
-      confirmerNote: "验收提交",
-      submittedAt: now
-    }, now),
     createRuleDecisionDraft("P7", {
       status: "submitted",
       onsite: { count: 1, period: "year" },
-      offsite: { count: 1, period: "year" },
+      offsite: { count: 0, period: "year" },
       businessNote: "验收：资产部酌情增减项目按确认次数执行。",
       confirmerNote: "验收提交",
       submittedAt: now
@@ -462,12 +429,15 @@ const main = async () => {
   assertCheck(
     checks,
     "workbook-consistency",
-    summaryRows.find((row) => row.项目 === "项目总数")?.内容 === 24 &&
+    summaryRows.find((row) => row.项目 === "项目总数")?.内容 === 25 &&
       summaryRows.find((row) => row.项目 === "待人工任务")?.内容 === run.audit.pendingManual &&
       scheduleRows.some((row) => row.项目编号 === "T08" && row.任务状态 === "待人工确认") &&
       scheduleRows.some((row) => row.项目编号 === "T17" && row.任务状态 === "待人工确认") &&
+      scheduleRows.some((row) => row.项目编号 === "T16" && row.检查形式 === "非现场") &&
+      scheduleRows.some((row) => row.项目编号 === "T25" && row.检查次数 === "2/2") &&
       issueRows.some((row) => row.项目编号 === "T08") &&
-      traceRows.some((row) => row.项目编号 === "T16" && String(row.命中规则).includes("保理")) &&
+      traceRows.some((row) => row.项目编号 === "T16" && String(row.命中规则).includes("外部/协同B中额")) &&
+      traceRows.some((row) => row.项目编号 === "T25" && String(row.命中规则).includes("逾期")) &&
       traceRows.some((row) => row.项目编号 === "T24" && String(row.命中规则).includes("资产部负责人酌情增减")),
     `summary=${summaryRows.length}, schedule=${scheduleRows.length}, issues=${issueRows.length}, trace=${traceRows.length}`
   );
@@ -524,7 +494,7 @@ const main = async () => {
       missingAssigneeReasons.length === 0 &&
       effectivenessRows.every((row) => row.exportResult !== "未进入导出") &&
       effectivenessRows.some((row) => row.projectId === "T18" && row.assigneeBasis === "A-2 问题项目专员" && row.actualOnsiteTasks === 2) &&
-      effectivenessRows.some((row) => row.projectId === "T24" && row.hitRule === "P7" && row.pendingType === "rule_gap"),
+      effectivenessRows.some((row) => row.projectId === "T24" && row.hitRule === "P7" && row.pendingType === "manual_confirm"),
     `missingRules=${missingRuleIds.join("、") || "无"}, missingTags=${missingTagCodes.join("、") || "无"}, missingAssigneeReasons=${missingAssigneeReasons.join("、") || "无"}`
   );
 

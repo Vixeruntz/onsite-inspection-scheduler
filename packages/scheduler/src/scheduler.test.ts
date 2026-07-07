@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { Person } from "@inspection/domain";
+import type { Person, Project } from "@inspection/domain";
 import { createDemoWorkspace, demoProjects } from "./sample-data.js";
 import { china2026HolidayCalendar, isCompleteWorkWeek } from "./calendar.js";
 import { evaluateCondition } from "./rule-engine.js";
@@ -60,7 +60,10 @@ describe("scheduler pipeline", () => {
     expect(run.audit.ruleGap).toBe(0);
     expect(run.audit.pendingManual).toBe(3);
     expect(run.audit.publishable).toBe(true);
-    expect(publish(run).status).toBe("published");
+    const published = publish(run);
+    expect(published.status).toBe("published");
+    expect(published.reviewStatus).toBe("reviewed");
+    expect(published.reviewedAt).toBeTruthy();
   });
 
   it("keeps R3 manual-needed publish semantics separate from RULE_GAP", () => {
@@ -127,6 +130,138 @@ describe("scheduler pipeline", () => {
       now: "2026-05-29T08:00:00.000Z"
     });
     expect(notDue.tasks.some((task) => task.checkType === "onsite")).toBe(true);
+  });
+
+  it("adds one annual offsite task for executable external and collab B projects", () => {
+    const base = demoProjects.find((project) => project.id === "P001")!;
+    const annual = generateRun(
+      { year: 2026, scope: "full_year" },
+      [
+        { ...base, id: "EXT-BIG", name: "外部大额", customerType: "external", exposureBalance: 420_000_000, isNewWithin1y: false },
+        { ...base, id: "EXT-SMALL", name: "外部小额", customerType: "external", exposureBalance: 20_000_000, isNewWithin1y: false }
+      ],
+      { now: "2026-05-29T08:00:00.000Z" }
+    );
+
+    expect(annual.planCycle).toBe("annual");
+    expect(annual.tasks.filter((task) => task.projectId === "EXT-BIG" && task.checkType === "offsite")).toHaveLength(1);
+    expect(annual.tasks.filter((task) => task.projectId === "EXT-SMALL" && task.checkType === "offsite")).toHaveLength(0);
+    expect(annual.decisionLogs.find((log) => log.projectId === "EXT-BIG" && log.step === "frequency")?.ruleHit).toBe("R10");
+    expect(annual.decisionLogs.find((log) => log.projectId === "EXT-SMALL" && log.step === "frequency")?.ruleHit).toBe("R15");
+  });
+
+  it("generates q1 new project plans from credit start and remaining exposure without IN-3 exclusion", () => {
+    const base = demoProjects.find((project) => project.id === "P001")!;
+    const newBase: Project = {
+      ...base,
+      groupId: null,
+      groupName: null,
+      partyType: "lessee",
+      customerType: "external",
+      industry: "other",
+      hospitalType: null,
+      bizType: "leaseback",
+      isSettledThisYear: false,
+      isNewWithin1y: true,
+      creditStart: "2026-02-01",
+      creditEnd: "2026-10-31",
+      exposureInit: 400_000_000
+    };
+    const run = generateRun(
+      { year: 2026, scope: "full_year" },
+      [
+        { ...newBase, id: "NEW-BIG", name: "新增大额", exposureBalance: 400_000_000 },
+        { ...newBase, id: "NEW-SMALL", name: "新增小额", exposureBalance: 200_000_000 },
+        { ...newBase, id: "NEW-GROUP", name: "新增集团", partyType: "group", groupId: "G-NEW", groupName: "新增集团", memberCount: 2, exposureBalance: 500_000_000 }
+      ],
+      { planCycle: "q1_new", now: "2026-04-01T08:00:00.000Z" }
+    );
+
+    expect(run.planCycle).toBe("q1_new");
+    expect(run.reviewStatus).toBe("needs_review");
+    expect(run.planPeriod.windowStart).toBe("2026-01-01");
+    expect(run.planPeriod.windowEnd).toBe("2026-03-31");
+    expect(run.decisionLogs.find((log) => log.projectId === "NEW-BIG" && log.step === "frequency")?.ruleHit).toBe("N1");
+    expect(run.tasks.filter((task) => task.projectId === "NEW-BIG" && task.checkType === "onsite")).toHaveLength(1);
+    expect(run.decisionLogs.find((log) => log.projectId === "NEW-SMALL" && log.step === "frequency")?.ruleHit).toBe("N2");
+    expect(run.tasks.filter((task) => task.projectId === "NEW-SMALL")).toHaveLength(0);
+    expect(run.decisionLogs.find((log) => log.projectId === "NEW-GROUP" && log.step === "frequency")?.ruleHit).toBe("N3");
+    expect(run.tasks.filter((task) => task.projectId === "NEW-GROUP" && task.status === "manual_needed")).toHaveLength(1);
+  });
+
+  it("assigns new healthcare direct lease projects to Yan Hao before the Excel maintainer", () => {
+    const base = demoProjects.find((project) => project.id === "P001")!;
+    const people: Person[] = [
+      {
+        id: "maintainer-001",
+        name: "原维护人",
+        baseCity: "深圳",
+        dept: "样表维护人",
+        specialTags: [],
+        longTermGroupIds: [],
+        longTermProjectIds: [],
+        isActive: true,
+        activeFrom: null,
+        activeTo: null,
+        pool: ["sampleMaintainers"],
+        responsibilityRoles: ["business_owner"],
+        annualOnsiteWeekCapacity: 24,
+        monthlyOnsiteLimit: 2,
+        offsiteTaskCapacity: 24,
+        unavailableMonths: []
+      },
+      {
+        id: "asset-yanhao",
+        name: "严浩",
+        baseCity: "深圳",
+        dept: "资产管理部",
+        specialTags: ["医院项目检查能力"],
+        longTermGroupIds: [],
+        longTermProjectIds: [],
+        isActive: true,
+        activeFrom: null,
+        activeTo: null,
+        pool: ["sampleMaintainers"],
+        responsibilityRoles: ["asset_management_owner"],
+        annualOnsiteWeekCapacity: 44,
+        monthlyOnsiteLimit: 4,
+        offsiteTaskCapacity: 36,
+        unavailableMonths: []
+      }
+    ];
+    const project: Project = {
+      ...base,
+      id: "NEW-HEALTH-DIRECT",
+      name: "新增医疗直租",
+      partyType: "lessee",
+      groupId: null,
+      groupName: null,
+      customerType: "external",
+      industry: "healthcare",
+      hospitalType: "private_hospital",
+      bizType: "direct_lease",
+      exposureBalance: 500_000_000,
+      exposureInit: 500_000_000,
+      creditStart: "2026-02-10",
+      creditEnd: "2028-12-31",
+      isSettledThisYear: false,
+      isNewWithin1y: false,
+      onsiteMaintainerId: "maintainer-001",
+      onsiteMaintainerName: "原维护人",
+      offsiteMaintainerId: null,
+      offsiteMaintainerName: null
+    };
+
+    const run = generateRun({ year: 2026, scope: "full_year" }, [project], {
+      people,
+      assigneePoolMode: "sampleMaintainers",
+      planCycle: "q1_new",
+      now: "2026-04-01T08:00:00.000Z"
+    });
+
+    const assigneeLog = run.decisionLogs.find((log) => log.step === "assignee");
+    expect(assigneeLog?.output.assigneeName).toBe("严浩");
+    expect(assigneeLog?.reason).toBe("A-2 新增医疗健康默认严浩");
   });
 
   it("avoids offsite soft-gap warnings when a clean window exists", () => {
