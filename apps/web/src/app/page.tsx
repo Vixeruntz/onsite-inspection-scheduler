@@ -2397,6 +2397,8 @@ function ProjectInputView({
   const [query, setQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState<ProjectReadinessFilter>("all");
   const [draft, setDraft] = useState<Project | null>(null);
+  // 抽屉打开时的字段基线，用于判断是否有未保存修改（F7 脏状态守卫）
+  const pristineDraftRef = useRef<string | null>(null);
   const [isProjectDrawerOpen, setIsProjectDrawerOpen] = useState(false);
   const [selectedProjectIds, setSelectedProjectIds] = useState<string[]>([]);
   const [isBulkDeleteConfirmOpen, setIsBulkDeleteConfirmOpen] = useState(false);
@@ -2479,6 +2481,7 @@ function ProjectInputView({
       ? fieldRequirements.find((item) => item.key === requirementKey || item.fieldNames.includes(requirementKey)) ?? null
       : fieldRequirements[0] ?? null;
     setDraft(project);
+    pristineDraftRef.current = JSON.stringify(projectSavePayload(project));
     setIsProjectDrawerOpen(true);
     setActiveRequirementKey(targetRequirement?.key ?? null);
     setOpenProjectSections(coreProjectFieldSections);
@@ -2557,7 +2560,7 @@ function ProjectInputView({
     const saved = await persistProjectDraft();
     if (!saved) return;
     setProjectActionMessage("项目信息已保存，项目池需重新冻结后再生成或发布排期。");
-    closeProjectDrawer();
+    closeProjectDrawer({ force: true });
   };
   const saveDraftAndValidate = async () => {
     if (!draft) return;
@@ -2566,6 +2569,7 @@ function ProjectInputView({
     const nextReadiness = projectSchedulingReadiness(saved);
     const nextRequirement = nextReadiness.fieldRequirements[0] ?? null;
     setDraft(saved);
+    pristineDraftRef.current = JSON.stringify(projectSavePayload(saved));
     setActiveRequirementKey(nextRequirement?.key ?? null);
     if (nextRequirement) {
       setPostSaveNextAction("continue_fields");
@@ -2634,6 +2638,15 @@ function ProjectInputView({
     if (!selectedProjectIds.length) return;
     const idsToDelete = [...selectedProjectIds];
     const idSet = new Set(idsToDelete);
+    // F7：此前无任何确认即直接执行。列出将被移出的项目名，让用户看清影响范围。
+    if (typeof window !== "undefined") {
+      const names = projects.filter((item) => idSet.has(item.id)).map((item) => item.name);
+      const preview = names.slice(0, 8).join("\n");
+      const more = names.length > 8 ? `\n…等共 ${names.length} 个项目` : "";
+      if (!window.confirm(`确定要将以下 ${names.length} 个项目移出项目池吗？\n\n${preview}${more}\n\n移出后需重新冻结项目池。`)) {
+        return;
+      }
+    }
     try {
       const result = await request<{ deletedCount: number; deletedProjectIds: string[]; remainingProjects: number }>("/projects/bulk-delete", {
         method: "POST",
@@ -2750,7 +2763,20 @@ function ProjectInputView({
     }
     scrollToSectionElement(tableSectionRef.current);
   };
-  const closeProjectDrawer = () => {
+  const projectDraftDirty = () =>
+    Boolean(draft) &&
+    pristineDraftRef.current !== null &&
+    JSON.stringify(projectSavePayload(draft!)) !== pristineDraftRef.current;
+
+  const closeProjectDrawer = (options?: { force?: boolean }) => {
+    // F7：此前 Esc / 点遮罩会直接关闭抽屉，已输入但未保存的内容静默丢失。
+    if (!options?.force && projectDraftDirty()) {
+      const confirmed =
+        typeof window === "undefined" ||
+        window.confirm("有未保存的修改，关闭后将丢失。确定要关闭吗？");
+      if (!confirmed) return;
+    }
+    pristineDraftRef.current = null;
     suppressedProjectRouteRef.current = projectRouteKey(routeState.project ?? draft?.id, routeState.field);
     setIsProjectDrawerOpen(false);
     setDraft(null);

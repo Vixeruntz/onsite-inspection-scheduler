@@ -118,7 +118,43 @@ export class WorkspaceService {
   private readonly statePath = process.env.WORKSPACE_STATE_PATH?.trim() || null;
 
   constructor() {
+    this.assertPersistenceConfigured();
     this.loadPersistedState();
+  }
+
+  /**
+   * C3 启动守卫 —— 本期不落 PostgreSQL，全部状态存于单进程内存 + 文件快照，
+   * 因此「快照必须可靠」是这个取舍成立的前提。
+   *
+   * 未配置 WORKSPACE_STATE_PATH 时 persistState() 直接 return：所有修改
+   * 只存在于内存，进程重启即全部消失，且没有任何报错。在 Vercel 这类
+   * 无可写文件系统、多 isolate 的环境上，这正是默认行为。
+   *
+   * 与其静默丢数据，不如拒绝启动。
+   */
+  private assertPersistenceConfigured() {
+    if (process.env.NODE_ENV !== "production") return;
+    if (process.env.ALLOW_EPHEMERAL_WORKSPACE === "true") return;
+    if (!this.statePath) {
+      throw new Error(
+        [
+          "拒绝启动：生产环境未配置 WORKSPACE_STATE_PATH。",
+          "本服务当前不使用数据库，全部数据依赖该路径的文件快照；",
+          "未配置时所有修改仅存于内存，进程重启后会全部丢失。",
+          "请指向一个持久化卷上的路径，例如 WORKSPACE_STATE_PATH=/data/workspace.json。",
+          "确认只是临时演示、可接受重启丢数据时，设置 ALLOW_EPHEMERAL_WORKSPACE=true 跳过本检查。"
+        ].join("\n")
+      );
+    }
+    const targetDir = path.dirname(this.statePath);
+    try {
+      fs.mkdirSync(targetDir, { recursive: true });
+      fs.accessSync(targetDir, fs.constants.W_OK);
+    } catch {
+      throw new Error(
+        `拒绝启动：WORKSPACE_STATE_PATH 所在目录不可写（${targetDir}）。请检查卷挂载与权限。`
+      );
+    }
   }
 
   workspaceSnapshot(): WorkspaceSnapshot {

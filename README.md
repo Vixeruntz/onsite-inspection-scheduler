@@ -19,6 +19,24 @@ npm run dev:web
 npm run dev:api
 ```
 
+## 部署硬约束（先读这一节）
+
+本服务**当前不使用数据库**，全部状态存于单进程内存 + 一份文件快照。
+由此产生两条不可绕过的约束：
+
+1. **必须单实例部署，且不得水平扩容。** 多副本会各持一份状态，导致数据分叉且无任何报错。
+2. **必须配置 `WORKSPACE_STATE_PATH` 指向持久化卷上的路径。** 未配置时所有修改仅存于内存，
+   进程重启后全部消失。生产环境下服务会**拒绝启动**并说明原因
+   （确属临时演示可用 `ALLOW_EPHEMERAL_WORKSPACE=true` 跳过）。
+
+因此**生产环境请使用 `docker-compose` 单容器 + 卷**（见下方 Docker 一节）。
+Vercel / Cloudflare 属于多 isolate、文件系统不可写的环境，
+**仅适合演示，不能承载真实数据**。
+
+改用 PostgreSQL 的触发条件：出现第二个并发使用者、需要多副本、
+快照超过 50 MB、落盘阻塞超过 100 ms，或审计要求数据库级 append-only 保证。
+`prisma/schema.prisma` 已备好，届时按其迁移即可。
+
 ## Lovable / 云部署说明
 
 这是一个 npm workspaces monorepo：
@@ -28,7 +46,8 @@ npm run dev:api
 - 排期算法与规则引擎：`packages/scheduler`
 - 共享业务类型：`packages/domain`
 
-当前线上版本已把核心 API 通过 Next.js Route Handler 内置到 Web 应用里，因此云部署时优先部署 `apps/web` 即可。
+当前线上版本已把核心 API 通过 Next.js Route Handler 内置到 Web 应用里，因此部署 `apps/web` 即可。
+注意：以下云平台方案受上方「部署硬约束」限制，仅适合演示。
 
 推荐构建命令：
 
