@@ -177,16 +177,6 @@ export class RunsController {
     return this.workspace.bulkPersonTags(body);
   }
 
-  @Post("planning-years/:year/rulesets/copy-from")
-  copyRuleset(@Param("year") year: string) {
-    return this.workspace.copyRuleset(Number(year));
-  }
-
-  @Post("planning-years/:year/rulesets/:rulesetId/publish")
-  publishRuleset(@Param("year") year: string, @Param("rulesetId") rulesetId: string) {
-    return this.workspace.publishRuleset(Number(year), rulesetId);
-  }
-
   @Post("planning-years/:year/runs/generate")
   generateForPlanningYear(@Param("year") year: string, @Body() body: { assigneePoolMode?: AssigneePoolMode; runType?: "official" | "what_if"; planCycle?: PlanCycle }) {
     return this.workspace.generateForPlanningYear(Number(year), body.assigneePoolMode, body.runType, body.planCycle);

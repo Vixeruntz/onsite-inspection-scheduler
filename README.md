@@ -76,7 +76,8 @@ PORT=4001 npm run start:api
 - 年度准备：展示项目、人员、规则三项 readiness gate；项目/人员通过、规则存在待补全业务口径时只允许沙盘，正式排期禁用。
 - 项目维护：冷启动使用 2026 样表，记录 305 个工作表行、304 条数据行，并生成年度项目池、差异清单和冻结快照。
 - 人员维护：按人员版本维护有效期、专项标签、长期归属与 `sampleMaintainers / asset5 / asset7 / all26` 场景。
-- 规则维护：复制已发布规则为年度草稿，跑覆盖审计；待补全业务口径继续阻断正式发布，底层仍保留 P1-P7 / `RULE_GAP` 供执行审计。
+- 规则维护：对当前方案真实命中的口径缺口生成草稿、试算影响并提交纳入；待补全业务口径继续阻断正式发布，底层仍保留 `RULE_GAP` 供执行审计。
+  - 注：整套规则集的年度版本化（复制为草稿 / 发布新版本）**尚未实现**，当前规则集随代码发布。
 - 业务规则顺序：规则维护页默认用业务语言展示“是否纳入计划 → 特殊要求 → 风险优先 → 客户类型 → 行业/集团专项 → 敞口分档 → 待明确口径”，并绑定制度依据。
 
 新增准备接口包括：
@@ -86,7 +87,6 @@ PORT=4001 npm run start:api
 - `GET /planning-years/2026/projects/diff`
 - `POST /planning-years/2026/projects/freeze`
 - `POST /planning-years/2026/people/versions`
-- `POST /planning-years/2026/rulesets/copy-from`
 - `POST /planning-years/2026/rulesets/{id}/publish`
 - `POST /planning-years/2026/runs/generate`
 - `GET /rules/business-ordering`

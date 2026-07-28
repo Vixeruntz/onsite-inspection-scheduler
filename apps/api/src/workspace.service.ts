@@ -1055,25 +1055,6 @@ export class WorkspaceService {
     return this.workspace.people.filter((person) => ids.has(person.id));
   }
 
-  copyRuleset(year = 2026) {
-    const planning = this.planningYear(year);
-    return {
-      ...planning.ruleset,
-      id: `${planning.ruleset.id}-draft-${year}`,
-      version: `${planning.ruleset.version}-draft-${year}`,
-      status: "draft" as const,
-      sourceNote: `${planning.ruleset.sourceNote}；复制为 ${year} 年度草稿`
-    };
-  }
-
-  publishRuleset(year = 2026, rulesetId: string) {
-    const planning = this.planningYear(year);
-    if (planning.ruleReport.ruleGap > 0) {
-      throw new BadRequestException(`Ruleset ${rulesetId} has ${planning.ruleReport.ruleGap} RULE_GAP items`);
-    }
-    return planning.ruleReport;
-  }
-
   listRuns(runType?: SchedulingRun["runType"]) {
     return [...this.runs.values()]
       .filter((run) => (runType ? run.runType === runType : true))

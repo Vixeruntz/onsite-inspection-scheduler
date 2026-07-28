@@ -103,8 +103,6 @@ const handlePost = async (request: Request, segments: string[]) => {
   if (segments[0] === "planning-years" && segments[2] === "projects" && segments[3] === "freeze") return json(service.freezeProjects(Number(segments[1])));
   if (segments[0] === "planning-years" && segments[2] === "people" && segments[3] === "versions" && segments[4] === "confirm") return json(service.confirmRosterVersion(Number(segments[1])));
   if (segments[0] === "planning-years" && segments[2] === "people" && segments[3] === "versions") return json(service.createRosterVersion(Number(segments[1])));
-  if (segments[0] === "planning-years" && segments[2] === "rulesets" && segments[3] === "copy-from") return json(service.copyRuleset(Number(segments[1])));
-  if (segments[0] === "planning-years" && segments[2] === "rulesets" && segments[4] === "publish") return json(service.publishRuleset(Number(segments[1]), segments[3] ?? ""));
   if (segments[0] === "planning-years" && segments[2] === "runs" && segments[3] === "generate") {
     const body = await readJson<{ assigneePoolMode?: AssigneePoolMode; runType?: "official" | "what_if"; planCycle?: PlanCycle }>(request);
     return json(service.generateForPlanningYear(Number(segments[1]), body.assigneePoolMode, body.runType, body.planCycle));

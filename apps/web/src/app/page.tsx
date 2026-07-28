@@ -56,13 +56,11 @@ import {
   Check,
   ChevronRight,
   ClipboardCheck,
-  Copy,
   Database,
   Download,
   FileDiff,
   FileSpreadsheet,
   FlaskConical,
-  FolderOpen,
   GitBranch,
   ListChecks,
   ListFilter,
@@ -7862,8 +7860,6 @@ function ArchiveView({
 function ExportView({ run, onNavigate }: { run: SchedulingRun; onNavigate: (view: View, params?: RouteState) => void }) {
   const [exportStatus, setExportStatus] = useState<"idle" | "exporting" | "success" | "error">("idle");
   const [exportMessage, setExportMessage] = useState("按当前发布候选方案导出");
-  const [exportFilePath, setExportFilePath] = useState<string | null>(null);
-  const [exportFileName, setExportFileName] = useState<string | null>(null);
   const sheets = [
     { name: "发布摘要", note: "项目分类、任务数量、待人工和冲突概览", audience: "管理层", status: "核心" },
     { name: "正式排期", note: "执行主表：项目、检查形式、日期、负责人", audience: "执行团队", status: "核心" },
@@ -7873,78 +7869,38 @@ function ExportView({ run, onNavigate }: { run: SchedulingRun; onNavigate: (view
     { name: "审计留痕", note: "规则判断、人工调整和处理说明", audience: "内控审计", status: "审计" },
     { name: "字段说明", note: "报告字段口径说明", audience: "数据口径", status: "说明" }
   ];
-  const exportLabel = exportStatus === "exporting" ? "正在生成报告..." : exportStatus === "success" ? "已保存文件" : "导出 Excel";
+  const exportLabel = exportStatus === "exporting" ? "正在生成报告..." : exportStatus === "success" ? "已开始下载" : "导出 Excel";
   const runRoute = run.runType === "official" ? { run: run.id } : {};
   const exportUrl = `/api/export?runId=${encodeURIComponent(run.id)}`;
 
   const handleExport = (source = "排期报告包") => {
     if (exportStatus === "exporting") return;
     setExportStatus("exporting");
-    setExportFilePath(null);
-    setExportFileName(null);
-    setExportMessage(`正在生成${source}，将保存到工作区 outputs 文件夹`);
+    setExportMessage(`正在生成${source}`);
     void (async () => {
       try {
-        const response = await fetch(`/api/export/save?runId=${encodeURIComponent(run.id)}`, { method: "POST", cache: "no-store" });
+        const response = await fetch(`${exportUrl}&t=${Date.now()}`, { cache: "no-store" });
         if (!response.ok) {
-          let message = "导出失败，请稍后重试";
-          try {
-            const payload = await response.clone().json() as { error?: string };
-            if (payload.error) message = payload.error;
-          } catch {
-            const text = await response.text();
-            if (text) message = text;
-          }
-          throw new Error(message);
+          const payload = await response.json().catch(() => null) as { error?: string; message?: string } | null;
+          throw new Error(payload?.error ?? payload?.message ?? "导出失败，请稍后重试");
         }
-        const payload = await response.json() as { fileName: string; filePath: string };
-        setExportFileName(payload.fileName);
-        setExportFilePath(payload.filePath);
+        const blob = await response.blob();
+        const objectUrl = URL.createObjectURL(blob);
         const anchor = document.createElement("a");
-        anchor.href = `${exportUrl}&t=${Date.now()}`;
+        anchor.href = objectUrl;
         anchor.download = `现场检查排期报告-${run.planPeriod.year}.xlsx`;
         anchor.rel = "noopener";
         document.body.appendChild(anchor);
         anchor.click();
         anchor.remove();
+        URL.revokeObjectURL(objectUrl);
         setExportStatus("success");
-        setExportMessage(`已保存${source}，浏览器也已尝试下载`);
+        setExportMessage(`${source}已生成，请查看浏览器下载记录`);
       } catch (error) {
         setExportStatus("error");
         setExportMessage(error instanceof Error ? readableApiError(error.message) : "后台数据不可用，无法导出当前方案");
       }
     })();
-  };
-
-  const exportFolder = exportFilePath?.split("/").slice(0, -1).join("/") ?? null;
-
-  const copyExportPath = async () => {
-    if (!exportFilePath) return;
-    try {
-      await navigator.clipboard.writeText(exportFilePath);
-      setExportMessage("已复制完整文件路径");
-    } catch {
-      setExportMessage("复制失败，请手动选中路径复制");
-    }
-  };
-
-  const revealExportFile = async () => {
-    if (!exportFilePath) return;
-    setExportMessage("正在打开文件所在位置");
-    try {
-      const response = await fetch("/api/export/reveal", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ filePath: exportFilePath })
-      });
-      if (!response.ok) {
-        const payload = await response.json().catch(() => null) as { error?: string } | null;
-        throw new Error(payload?.error ?? "无法打开所在文件夹");
-      }
-      setExportMessage("已在 Finder 中定位导出文件");
-    } catch (error) {
-      setExportMessage(error instanceof Error ? readableApiError(error.message) : "无法打开所在文件夹");
-    }
   };
 
   return (
@@ -7963,30 +7919,18 @@ function ExportView({ run, onNavigate }: { run: SchedulingRun; onNavigate: (view
             <span className={`export-feedback ${exportStatus}`} aria-live="polite">{exportMessage}</span>
           </div>
         </div>
-        {exportFilePath ? (
+        {exportStatus === "success" ? (
           <div className="export-result-card" aria-live="polite">
             <div className="export-result-icon">
               <Check size={18} />
             </div>
             <div className="export-result-copy">
-              <span>文件已保存到本地</span>
-              <strong>{exportFileName ?? exportFilePath.split("/").at(-1)}</strong>
+              <span>报告已生成并开始下载</span>
+              <strong>{`现场检查排期报告-${run.planPeriod.year}.xlsx`}</strong>
               <div className="export-location-grid">
-                <span>保存位置</span>
-                <code>{exportFolder}</code>
-                <span>完整路径</span>
-                <code>{exportFilePath}</code>
+                <span>获取方式</span>
+                <code>浏览器下载记录</code>
               </div>
-            </div>
-            <div className="export-result-actions">
-              <button className="button primary" onClick={() => void revealExportFile()} type="button">
-                <FolderOpen size={15} />
-                打开所在文件夹
-              </button>
-              <button className="button" onClick={() => void copyExportPath()} type="button">
-                <Copy size={15} />
-                复制路径
-              </button>
             </div>
           </div>
         ) : null}
