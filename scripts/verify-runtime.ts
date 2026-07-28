@@ -427,6 +427,130 @@ const run = async () => {
     // 年度样表受 .gitignore 的 *.xlsx 规则约束，不可能随仓库分发，
     // 因此干净检出（含 CI）上必须允许缺失，否则本脚本永远无法通过。
     // 需要在本地验证真实数据时，把样表放到仓库根目录，或用 SAMPLE_XLSX 指定路径。
+    // ── 主链路 E2E ──────────────────────────────────────────────────────
+    // 按操作手册主线跑完整用户故事，作为阶段二/三重构的安全网。
+    // 复用本脚本已有的 api+web 进程，不额外引入浏览器依赖。
+    const storyApi = (path: string, init?: RequestInit) =>
+      fetchWithRetry(`http://127.0.0.1:${webPort}/api/backend${path}`, init);
+    const storyJson = async <T>(path: string, init?: RequestInit) =>
+      (await (await storyApi(path, init)).json()) as T;
+    const post = (path: string, body?: unknown) =>
+      storyApi(path, {
+        method: "POST",
+        ...(body === undefined
+          ? {}
+          : { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) })
+      });
+
+    const storySteps: string[] = [];
+
+    // ① 闸门未通过时必须拒绝生成正式排期
+    const blockedGenerate = await post("/planning-years/2026/runs/generate", { runType: "official" });
+    storySteps.push(`gate-blocks=${blockedGenerate.status === 400}`);
+
+    // ② 补齐阻断字段
+    const storyWorkspace = await storyJson<typeof workspace>("/workspace");
+    const gapProject = storyWorkspace.projects.find(
+      (project: { partyType?: string; memberCount?: number | null }) =>
+        project.partyType === "group" && project.memberCount === null
+    ) as { id: string } | undefined;
+    if (gapProject) {
+      await storyApi(`/projects/${gapProject.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json", "x-operator": encodeURIComponent("运行验证员") },
+        body: JSON.stringify({ memberCount: 4 })
+      });
+    }
+
+    // ③④ 冻结项目池、确认人员版本
+    await post("/planning-years/2026/projects/freeze");
+    await post("/planning-years/2026/people/versions/confirm");
+
+    // ⑤ 四道闸门应全部通过
+    const gates = await storyJson<Array<{ key: string; passed: boolean }>>("/planning-years/2026/readiness");
+    const allGatesPassed = gates.length >= 4 && gates.every((gate) => gate.passed);
+    storySteps.push(`gates=${gates.map((gate) => gate.key).join("/")}`);
+
+    // ⑥ 生成正式排期
+    const officialRun = await storyJson<{ id: string; runType: string; audit: { publishable: boolean } }>(
+      "/planning-years/2026/runs/generate",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "x-operator": encodeURIComponent("运行验证员") },
+        body: JSON.stringify({ runType: "official" })
+      }
+    );
+
+    // ⑦ 五步业务依据可读
+    const chainProjectId = storyWorkspace.currentRun.decisionLogs.find(
+      (log) => log.step === "time" && log.result !== "block"
+    )?.projectId;
+    const storyChain = chainProjectId
+      ? await storyJson<Array<{ businessAnswer: string }>>(
+          `/runs/${officialRun.id}/projects/${chainProjectId}/decision-chain`
+        )
+      : [];
+
+    // ⑧ 处置一条待人工
+    const fullRun = await storyJson<{ tasks: Array<{ id: string; status: string }> }>(`/runs/${officialRun.id}`);
+    const storyManual = fullRun.tasks.find((task) => task.status === "manual_needed");
+    if (storyManual) {
+      await storyApi(`/runs/${officialRun.id}/tasks/${storyManual.id}/override`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "x-operator": encodeURIComponent("运行验证员") },
+        body: JSON.stringify({ field: "manualDisposition", value: "skip", reason: "运行验证：本年不安排" })
+      });
+    }
+
+    // ⑨ 发布
+    const publishedRun = await storyJson<{ status: string; reviewedBy: string; audit: { manualOverrides: number } }>(
+      `/runs/${officialRun.id}/publish`,
+      { method: "POST", headers: { "x-operator": encodeURIComponent("运行验证员") } }
+    );
+
+    // ⑩ A1 不变式：发布后编辑无关字段，不得替换已发布方案
+    const otherProject = storyWorkspace.projects.find((project: { id: string }) => project.id !== gapProject?.id) as
+      | { id: string }
+      | undefined;
+    if (otherProject) {
+      await storyApi(`/projects/${otherProject.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ dept: "资产管理部" })
+      });
+    }
+    const afterEdit = await storyJson<{
+      currentRun: { id: string; status: string; audit: { manualOverrides: number } };
+      publishedDivergence: { publishedRunId: string } | null;
+    }>("/workspace");
+
+    // ⑪ 导出仍产出真实 xlsx
+    const storyExport = await fetchWithRetry(`http://127.0.0.1:${webPort}/api/export?runId=${officialRun.id}`);
+    const storyExportBytes = (await storyExport.arrayBuffer()).byteLength;
+
+    // ⑫ 归档
+    const archived = await storyJson<{ status: string }>(`/runs/${officialRun.id}/archive`, { method: "POST" });
+
+    checks.push({
+      name: "user-story-main-path",
+      ok:
+        blockedGenerate.status === 400 &&
+        allGatesPassed &&
+        officialRun.runType === "official" &&
+        storyChain.length >= 5 &&
+        storyChain.every((item) => Boolean(item.businessAnswer)) &&
+        publishedRun.status === "published" &&
+        publishedRun.reviewedBy === "运行验证员" &&
+        afterEdit.currentRun.id === officialRun.id &&
+        afterEdit.currentRun.status === "published" &&
+        afterEdit.currentRun.audit.manualOverrides === publishedRun.audit.manualOverrides &&
+        afterEdit.publishedDivergence?.publishedRunId === officialRun.id &&
+        storyExport.status === 200 &&
+        storyExportBytes > 10_000 &&
+        archived.status === "archived",
+      detail: `${storySteps.join(", ")}, chain=${storyChain.length}, reviewedBy=${publishedRun.reviewedBy}, publishedIntact=${afterEdit.currentRun.id === officialRun.id}, export=${storyExportBytes}B, archived=${archived.status}`
+    });
+
     const samplePath = process.env.SAMPLE_XLSX ?? "1、2026（资产部）授信检查计划（样表）.xlsx";
     if (!existsSync(samplePath)) {
       checks.push({
