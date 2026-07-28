@@ -283,11 +283,22 @@ const viewMetaBase: Record<Exclude<View, "schedule">, { title: string; subtitle:
   archive: { title: "归档 · 正式排期台账", subtitle: "管理已生成的正式排期、归档状态和编辑锁定" }
 };
 
+type PublishedDivergence = {
+  publishedRunId: string;
+  publishedAt: string | null;
+  publishedStatus: string;
+  candidateRunId: string;
+  taskDelta: number;
+  manualDelta: number;
+  overrideDelta: number;
+};
+
 type WorkspaceSummary = {
   projects: Project[];
   people: Person[];
   currentRun: SchedulingRun;
   publishCandidateRun: SchedulingRun;
+  publishedDivergence: PublishedDivergence | null;
   asset7Run: SchedulingRun;
   officialRuns: SchedulingRun[];
   ruleset: unknown;
@@ -427,6 +438,7 @@ const fallbackSummary: WorkspaceSummary = {
   people: fallbackWorkspace.people,
   currentRun: fallbackWorkspace.currentRun,
   publishCandidateRun: fallbackWorkspace.currentRun,
+  publishedDivergence: null,
   asset7Run: fallbackWorkspace.asset7Run,
   officialRuns: [fallbackWorkspace.currentRun],
   ruleset: {},
@@ -503,6 +515,7 @@ const useWorkspaceSummary = () => {
       setData({
         ...next,
         publishCandidateRun: next.publishCandidateRun ?? next.currentRun,
+        publishedDivergence: next.publishedDivergence ?? null,
         asset7Run: next.asset7Run ?? next.currentRun,
         officialRuns: next.officialRuns ?? [next.currentRun],
         tagLibrary: next.tagLibrary ?? fallbackSummary.tagLibrary,
@@ -7381,6 +7394,40 @@ function WhatIfView({ run, assetRun }: { run: SchedulingRun; assetRun: Schedulin
   );
 }
 
+function PublishedDivergenceNotice({
+  divergence,
+  onNavigate
+}: {
+  divergence: PublishedDivergence | null;
+  onNavigate: (view: View, params?: RouteState) => void;
+}) {
+  if (!divergence) return null;
+  const publishedOn = divergence.publishedAt ? divergence.publishedAt.slice(0, 10) : "此前";
+  const parts: string[] = [];
+  if (divergence.taskDelta !== 0) parts.push(`任务数 ${divergence.taskDelta > 0 ? "+" : ""}${divergence.taskDelta}`);
+  if (divergence.manualDelta !== 0) parts.push(`待人工 ${divergence.manualDelta > 0 ? "+" : ""}${divergence.manualDelta}`);
+  if (divergence.overrideDelta !== 0) parts.push(`人工处置 ${divergence.overrideDelta > 0 ? "+" : ""}${divergence.overrideDelta}`);
+  return (
+    <div className="divergence-notice" role="status">
+      <AlertTriangle size={16} />
+      <div className="divergence-copy">
+        <strong>当前展示的是候选方案，与 {publishedOn} 发布的版本不一致</strong>
+        <span>
+          {parts.length ? `差异：${parts.join("、")}。` : "内容已重新计算。"}
+          发布版本仍完整保留，可在归档中查看或导出。
+        </span>
+      </div>
+      <button
+        className="button"
+        onClick={() => onNavigate("archive", { run: divergence.publishedRunId })}
+        type="button"
+      >
+        查看已发布版本
+      </button>
+    </div>
+  );
+}
+
 function ScheduleView({
   run,
   assetRun,
@@ -8208,6 +8255,9 @@ export default function Home() {
             routeState={routeState}
             request={request}
           />
+        ) : null}
+        {["schedule", "export", "tasks"].includes(view) ? (
+          <PublishedDivergenceNotice divergence={data.publishedDivergence} onNavigate={navigateTo} />
         ) : null}
         {view === "schedule" ? (
           <ScheduleView

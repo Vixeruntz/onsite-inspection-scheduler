@@ -6523,3 +6523,54 @@ tr.selected-row td {
     grid-template-columns: 1fr;
   }
 }
+
+/* 不变式③：候选方案与已发布版本不一致时的提示条 */
+.divergence-notice {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 16px;
+  margin-bottom: 16px;
+  background: var(--amber-soft);
+  border: 1px solid var(--amber);
+  border-radius: var(--radius);
+  color: var(--amber);
+}
+
+.divergence-notice > svg {
+  flex: none;
+}
+
+.divergence-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.divergence-copy strong {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.divergence-copy span {
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.divergence-notice .button {
+  margin-left: auto;
+  flex: none;
+}
+
+@media (max-width: 720px) {
+  .divergence-notice {
+    align-items: flex-start;
+    flex-wrap: wrap;
+  }
+
+  .divergence-notice .button {
+    margin-left: 0;
+  }
+}
