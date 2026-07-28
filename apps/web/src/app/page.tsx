@@ -1389,11 +1389,18 @@ type RuleSubmitResult = {
   readiness: ReadinessGate | undefined;
 };
 
+/**
+ * 两个后端返回的错误结构不同，必须都能认：
+ *   NestJS (apps/api)      {"message":"…","error":"Bad Request","statusCode":400}
+ *   Next.js (api/backend)  {"error":"…"}
+ * 原实现只读 .message，在 API 迁进 Route Handler 后失效，用户直接看到原始 JSON。
+ */
 const readableApiError = (message: string) => {
   try {
-    const parsed = JSON.parse(message) as { message?: string | string[] };
-    if (Array.isArray(parsed.message)) return parsed.message.join("；");
-    if (parsed.message) return parsed.message;
+    const parsed = JSON.parse(message) as { message?: string | string[]; error?: string | string[] };
+    const candidate = parsed.message ?? parsed.error;
+    if (Array.isArray(candidate)) return candidate.join("；");
+    if (typeof candidate === "string" && candidate.trim()) return candidate;
   } catch {
     return message;
   }
@@ -1891,9 +1898,10 @@ function ReadinessCenter({
           <h2>{officialStatus.label}</h2>
           <p>{planning.periodLabel} · 先清阻断，再确认待人工，最后生成正式排期。</p>
           <div className="publish-metrics">
-            <MetricAction href={viewHref("rulesInput", { section: "ruleIssues" })} label="规则阻断" onClick={(event) => { event.preventDefault(); onNavigate("rulesInput", { section: "ruleIssues" }); }} tone={run.audit.ruleGap ? "bad" : "good"} value={run.audit.ruleGap} />
-            <MetricAction href={viewHref("schedule", { filter: "manual", section: "manualQueue" })} label="待人工" onClick={(event) => { event.preventDefault(); onNavigate("schedule", { filter: "manual", section: "manualQueue" }); }} tone={run.audit.pendingManual ? "warn" : "good"} value={run.audit.pendingManual} />
-            <MetricAction href={viewHref("schedule", { filter: "issues", section: "scheduleMatrix" })} label="时间冲突" onClick={(event) => { event.preventDefault(); onNavigate("schedule", { filter: "issues", section: "scheduleMatrix" }); }} tone={run.audit.hardConflicts ? "bad" : "good"} value={run.audit.hardConflicts} />
+            <MetricAction href={viewHref("rulesInput", { section: "ruleIssues" })} label="规则阻断" onClick={(event) => { event.preventDefault(); onNavigate("rulesInput", { section: "ruleIssues" }); }} tone={issueBoard.summary.rule_gap ? "bad" : "good"} value={issueBoard.summary.rule_gap} />
+            <MetricAction href={viewHref("projectInput", { projectStatus: "missing_fields", section: "projectTable" })} label="待补数据" onClick={(event) => { event.preventDefault(); onNavigate("projectInput", { projectStatus: "missing_fields", section: "projectTable" }); }} tone={issueBoard.summary.project_data_gap ? "bad" : "good"} value={issueBoard.summary.project_data_gap} />
+            <MetricAction href={viewHref("schedule", { filter: "manual", section: "manualQueue" })} label="待人工" onClick={(event) => { event.preventDefault(); onNavigate("schedule", { filter: "manual", section: "manualQueue" }); }} tone={issueBoard.summary.manual_confirm ? "warn" : "good"} value={issueBoard.summary.manual_confirm} />
+            <MetricAction href={viewHref("schedule", { filter: "issues", section: "scheduleMatrix" })} label="时间冲突" onClick={(event) => { event.preventDefault(); onNavigate("schedule", { filter: "issues", section: "scheduleMatrix" }); }} tone={issueBoard.summary.time_conflict ? "bad" : "good"} value={issueBoard.summary.time_conflict} />
             <MetricAction href={viewHref("readiness", { section: "prepSummary" })} label="准备项" onClick={(event) => { event.preventDefault(); navigatePrepSummary(); }} tone={passedCount === 3 ? "good" : "warn"} value={`${passedCount}/3`} />
           </div>
         </div>
@@ -2540,7 +2548,7 @@ function ProjectInputView({
     } catch (error) {
       setProjectSaveState("error");
       setPostSaveNextAction("none");
-      setValidationMessage(error instanceof Error ? error.message : "保存失败，请稍后重试。");
+      setValidationMessage(error instanceof Error ? readableApiError(error.message) : "保存失败，请稍后重试。");
       return null;
     }
   };
@@ -2590,7 +2598,7 @@ function ProjectInputView({
       });
       setImportMessage(`已导入 ${result.importedProjects} 条项目数据，项目池需重新冻结`);
     } catch (error) {
-      setImportMessage(error instanceof Error ? error.message : "导入失败，请检查 Excel 文件");
+      setImportMessage(error instanceof Error ? readableApiError(error.message) : "导入失败，请检查 Excel 文件");
     } finally {
       if (fileInputRef.current) fileInputRef.current.value = "";
     }
@@ -2605,7 +2613,7 @@ function ProjectInputView({
         setValidationMessage("项目池已重新冻结，发布状态已按最新项目数据校验。");
       }
     } catch (error) {
-      const message = error instanceof Error ? error.message : "冻结项目池失败，请稍后重试。";
+      const message = error instanceof Error ? readableApiError(error.message) : "冻结项目池失败，请稍后重试。";
       setProjectActionMessage(message);
       if (isProjectDrawerOpen) {
         setProjectSaveState("error");
@@ -4055,7 +4063,7 @@ function PeopleInputView({
       setValidationMessage(personSyncMessage(saved.syncSummary));
       setIsPeopleDrawerOpen(true);
     } catch (error) {
-      setValidationMessage(error instanceof Error ? error.message : "保存失败");
+      setValidationMessage(error instanceof Error ? readableApiError(error.message) : "保存失败");
       setIsPeopleDrawerOpen(true);
     }
   };
@@ -4070,7 +4078,7 @@ function PeopleInputView({
     try {
       saved = await request<PersonUpdateResponse>(`/people/${selectedPerson.id}`, { method: "PATCH", body: JSON.stringify(selectedPerson) });
     } catch (error) {
-      setValidationMessage(error instanceof Error ? error.message : "保存失败");
+      setValidationMessage(error instanceof Error ? readableApiError(error.message) : "保存失败");
       setIsPeopleDrawerOpen(true);
       return;
     }
@@ -4639,10 +4647,14 @@ function RulesInputView({
   }, [routeState.section]);
 
   const unpassedGates = planning.readiness.filter((gate) => !gate.passed).map((gate) => gate.label);
-  const ruleDiagnosis = run.audit.ruleGap
-    ? `${run.audit.ruleGap} 个规则阻断需要补充口径`
-    : run.audit.hardConflicts
-      ? `${run.audit.hardConflicts} 个硬冲突需要处理`
+  // 与下方指标卡、操作手册统一到 issueBoard 口径：
+  // 「规则阻断」指真正需要补规则口径的，项目字段缺失单列为「待补数据」。
+  const ruleDiagnosis = issueBoard.summary.rule_gap
+    ? `${issueBoard.summary.rule_gap} 个规则阻断需要补充口径`
+    : issueBoard.summary.project_data_gap
+      ? `${issueBoard.summary.project_data_gap} 项项目数据待补齐，请到项目维护补字段`
+      : issueBoard.summary.time_conflict
+        ? `${issueBoard.summary.time_conflict} 个硬冲突需要处理`
       : unpassedGates.length
         ? `规则侧已通过，当前不可发布来自${unpassedGates.join("、")}`
         : run.audit.pendingManual
@@ -8050,7 +8062,7 @@ function LoadingShell() {
           {navItems.map((item) => {
             const Icon = item.icon;
             return (
-              <button className="nav-button" disabled key={item.id} type="button">
+              <button aria-label={item.label} className="nav-button" disabled key={item.id} title={item.label} type="button">
                 <Icon size={17} />
                 <span className="nav-label">{item.label}</span>
               </button>
@@ -8177,7 +8189,7 @@ export default function Home() {
           {navItems.map((item) => {
             const Icon = item.icon;
             return (
-              <button className={`nav-button ${view === item.id ? "active" : ""}`} key={item.id} onClick={() => navigateTo(item.id)} type="button">
+              <button aria-current={view === item.id ? "page" : undefined} aria-label={item.label} className={`nav-button ${view === item.id ? "active" : ""}`} key={item.id} onClick={() => navigateTo(item.id)} title={item.label} type="button">
                 <Icon size={17} />
                 <span className="nav-label">{item.label}</span>
               </button>

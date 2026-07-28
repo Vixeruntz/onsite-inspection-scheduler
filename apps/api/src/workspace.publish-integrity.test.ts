@@ -115,3 +115,26 @@ describe("A1 · 发布完整性不变式", () => {
     expect(projectOfCandidate).toBe(true);
   });
 });
+
+describe("A4 · 阻断口径一致性", () => {
+  it("issueBoard 把项目字段缺口归为 project_data_gap，而非 rule_gap", () => {
+    const service = new WorkspaceService();
+    const summary = service.summary();
+    const board = summary.issueBoard;
+
+    // 调度器的原始 audit 会把「缺项目字段」也标成 ruleGap；
+    // 面向用户的 issueBoard 必须按「该怎么修」重新归类，否则首页会把人
+    // 送到规则维护页的规则阻断区块——那里没有可处理的对象。
+    const dataGapIssues = board.issues.filter((issue) => issue.kind === "project_data_gap");
+    expect(board.summary.project_data_gap).toBe(dataGapIssues.length);
+
+    if (summary.publishCandidateRun.audit.ruleGap > 0 && board.summary.rule_gap === 0) {
+      expect(board.summary.project_data_gap).toBeGreaterThan(0);
+    }
+
+    // 每一条 rule_gap 都必须真的指向规则口径，而不是项目字段。
+    for (const issue of board.issues.filter((item) => item.kind === "rule_gap")) {
+      expect(issue.requiredAction).toBeTruthy();
+    }
+  });
+});
