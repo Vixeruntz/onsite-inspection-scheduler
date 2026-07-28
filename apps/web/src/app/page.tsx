@@ -504,6 +504,16 @@ const gateTone = {
 
 const useWorkspaceSummary = () => {
   const [data, setData] = useState<WorkspaceSummary>(fallbackSummary);
+  // 操作人标识：归属而非鉴权。接入企业身份后把来源换成登录态即可，链路不变。
+  const [operator, setOperator] = useState("");
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    setOperator(window.localStorage.getItem("inspection.operator") ?? "");
+  }, []);
+  const updateOperator = (next: string) => {
+    setOperator(next);
+    if (typeof window !== "undefined") window.localStorage.setItem("inspection.operator", next);
+  };
   const [loading, setLoading] = useState(true);
   const [message, setMessage] = useState("正在连接后台业务数据");
 
@@ -546,15 +556,12 @@ const useWorkspaceSummary = () => {
 
   const request = async <T = unknown,>(path: string, options: RequestInit = {}) => {
     const isFormData = typeof FormData !== "undefined" && options.body instanceof FormData;
-    const response = await fetch(workspaceUrl(path), {
-      ...options,
-      headers: isFormData
-        ? options.headers
-        : {
-            "Content-Type": "application/json",
-            ...(options.headers ?? {})
-          }
-    });
+    // 操作人标识随每次请求提交：这是归属不是鉴权，不影响任何权限判断。
+    const headers = new Headers(options.headers as HeadersInit | undefined);
+    if (!isFormData && !headers.has("Content-Type")) headers.set("Content-Type", "application/json");
+    // HTTP 头按 latin-1 传输，中文姓名直接写入会变成乱码，因此百分号编码。
+    if (operator) headers.set("x-operator", encodeURIComponent(operator));
+    const response = await fetch(workspaceUrl(path), { ...options, headers });
     if (!response.ok) {
       const text = await response.text();
       throw new Error(text || `请求失败 ${response.status}`);
@@ -569,7 +576,7 @@ const useWorkspaceSummary = () => {
     void refresh();
   }, []);
 
-  return { data, loading, message, refresh, request };
+  return { data, loading, message, refresh, request, operator, updateOperator };
 };
 
 const projectTagOptions = (tagLibrary: TagDefinition[]) => tagsForScope("project", tagLibrary);
@@ -8111,7 +8118,7 @@ function LoadingShell() {
 }
 
 export default function Home() {
-  const { data, loading, message, request } = useWorkspaceSummary();
+  const { data, loading, message, request, operator, updateOperator } = useWorkspaceSummary();
   const [view, setView] = useState<View>("readiness");
   const [routeState, setRouteState] = useState<RouteState>({});
   const [selectedProjectId, setSelectedProjectId] = useState("P001");
@@ -8231,6 +8238,22 @@ export default function Home() {
             <p>{meta.subtitle}｜{loading ? "正在加载" : message}</p>
           </div>
           <div className="toolbar">
+            <label className="operator-field">
+              <span>操作人</span>
+              <input
+                aria-label="操作人标识，用于审计留痕"
+                list="operator-suggestions"
+                onChange={(event) => updateOperator(event.target.value)}
+                placeholder="填写姓名或工号"
+                title="仅用于审计留痕记录是谁做的，不做权限校验"
+                value={operator}
+              />
+              <datalist id="operator-suggestions">
+                {data.people.map((person) => (
+                  <option key={person.id} value={person.name} />
+                ))}
+              </datalist>
+            </label>
             <button className="button" onClick={() => navigateTo("schedule")} type="button">
               <PanelLeft size={15} />
               查看方案

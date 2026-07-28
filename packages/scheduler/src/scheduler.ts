@@ -915,7 +915,7 @@ export const generateRun = (
   };
 };
 
-export const publish = (run: SchedulingRun): SchedulingRun => {
+export const publish = (run: SchedulingRun, reviewedBy?: string): SchedulingRun => {
   if (!run.audit.publishable) {
     throw new Error("方案存在 RULE_GAP 或硬冲突，不能发布");
   }
@@ -924,7 +924,7 @@ export const publish = (run: SchedulingRun): SchedulingRun => {
     ...run,
     reviewStatus: "reviewed",
     reviewedAt: now,
-    reviewedBy: "业务审核岗",
+    reviewedBy: reviewedBy ?? "业务审核岗",
     status: "published",
     publishedAt: now
   };

@@ -45,6 +45,15 @@ const readJson = async <T,>(request: Request): Promise<T> => {
   return (text ? JSON.parse(text) : {}) as T;
 };
 
+const decodeOperator = (raw: string | null) => {
+  if (!raw) return null;
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    return raw;
+  }
+};
+
 const segmentsFrom = async (context: RouteContext) => (await context.params).path ?? [];
 
 const handleGet = async (request: Request, segments: string[]) => {
@@ -76,6 +85,8 @@ const handleGet = async (request: Request, segments: string[]) => {
 };
 
 const handlePost = async (request: Request, segments: string[]) => {
+  // 操作人标识：归属而非鉴权，仅用于审计留痕。头部按 latin-1 传输，需解码。
+  workspaceService().setOperator(decodeOperator(request.headers.get("x-operator")));
   const service = workspaceService();
 
   if (segments.join("/") === "admin/workspace-snapshot/restore") {
@@ -133,6 +144,8 @@ const handlePost = async (request: Request, segments: string[]) => {
 };
 
 const handlePatch = async (request: Request, segments: string[]) => {
+  // 操作人标识：归属而非鉴权，仅用于审计留痕。头部按 latin-1 传输，需解码。
+  workspaceService().setOperator(decodeOperator(request.headers.get("x-operator")));
   const service = workspaceService();
 
   if (segments[0] === "tags" && segments.length === 2) return json(service.updateTag(segments[1] ?? "", await readJson<Partial<TagDefinition>>(request)));

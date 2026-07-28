@@ -6574,3 +6574,28 @@ tr.selected-row td {
     margin-left: 0;
   }
 }
+
+/* 操作人标识：归属而非鉴权，仅用于审计留痕 */
+.operator-field {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.operator-field input {
+  height: var(--control-height-sm);
+  width: 150px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 13px;
+}
+
+.operator-field input:focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: 1px;
+}

@@ -108,6 +108,20 @@ export class WorkspaceService {
   private ruleValidationRun: SchedulingRun | null = null;
   /** 当前 ruleValidationRun 若由字段编辑自动重算产生，记其 id；规则试算产生的不在此列。 */
   private autoCandidateRunId: string | null = null;
+  /**
+   * 当前操作人标识。这是「归属」不是「鉴权」——不校验身份、不拦截任何操作，
+   * 只让审计留痕能记录是谁做的。接入企业身份后替换来源即可，链路不用重做。
+   */
+  private operator = "未标识操作人";
+
+  setOperator(operator: string | null | undefined) {
+    const trimmed = operator?.trim();
+    this.operator = trimmed && trimmed.length <= 64 ? trimmed : "未标识操作人";
+  }
+
+  currentOperator() {
+    return this.operator;
+  }
   private ruleDrafts = new Map<string, RuleDecisionDraft>();
   private latestRuleSimulation: RuleSimulationResult | null = null;
   private latestRuleSuggestionBatch: RuleSuggestionBatch | null = null;
@@ -1158,6 +1172,7 @@ export class WorkspaceService {
         runType,
         planCycle,
         ruleset: this.publishedRuleSet,
+        createdBy: this.operator,
         now: new Date().toISOString()
       }
     );
@@ -1175,7 +1190,7 @@ export class WorkspaceService {
 
   publishRun(id: string) {
     const run = this.requireRun(id);
-    const published = publish(run);
+    const published = publish(run, this.operator);
     this.runs.set(id, published);
     this.workspace.currentRun = published;
     // 发布即以已发布方案为准：丢弃在此之前累积的自动候选，
@@ -1234,7 +1249,7 @@ export class WorkspaceService {
   overrideTask(id: string, taskId: string, body: { field: "assigneeId" | "scheduledDate" | "manualDisposition" | "checkType"; value: string | null; reason: string }) {
     const run = this.requireRun(id);
     this.assertRunEditable(run);
-    const overridden = overrideDecision(run, taskId, body.field, body.value, body.reason);
+    const overridden = overrideDecision(run, taskId, body.field, body.value, body.reason, this.operator);
     const next =
       body.field === "assigneeId"
         ? {
