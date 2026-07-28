@@ -16,7 +16,8 @@ import { nanoid } from "nanoid";
 import { createAuditReport } from "./audit.js";
 import {
   availableWeeks,
-  china2026HolidayCalendar,
+  resolveHolidayCalendar,
+  type HolidayCalendar,
   daysApart,
   endOfFiveWorkdayWindow,
   formatIsoDate,
@@ -323,7 +324,7 @@ const offsiteGapScore = (week: string, onsiteDates: string[]) => {
   };
 };
 
-const validateTasks = (runId: string, tasks: Task[], calendar = china2026HolidayCalendar) => {
+const validateTasks = (runId: string, tasks: Task[], calendar: HolidayCalendar) => {
   const conflicts: Conflict[] = [];
   const onsite = tasks.filter((task) => task.checkType === "onsite" && task.scheduledDate && task.isPlaced);
   const byPersonWeek = new Map<string, Task[]>();
@@ -429,7 +430,8 @@ export const generateRun = (
   const people = options.people ?? buildPeopleFromProjects(projects);
   const assigneePoolMode = options.assigneePoolMode ?? "sampleMaintainers";
   const groupCounts = buildGroupMemberCounts(projects);
-  const weeks = availableWeeks(period.year);
+  const calendar = resolveHolidayCalendar(period.year);
+  const weeks = availableWeeks(period.year, calendar);
   const logs: DecisionLog[] = [];
   const tasks: Task[] = [];
   const conflicts: Conflict[] = [];
@@ -862,7 +864,7 @@ export const generateRun = (
     }
   }
 
-  const validationConflicts = validateTasks(runId, tasks);
+  const validationConflicts = validateTasks(runId, tasks, calendar);
   conflicts.push(...validationConflicts);
   for (const project of projects) {
     const projectConflicts = conflicts.filter((conflict) => conflict.message.includes(project.id) || conflict.taskIds.some((taskId) => tasks.find((t) => t.id === taskId)?.projectId === project.id));
@@ -986,7 +988,7 @@ export const overrideDecision = (
     },
     now
   );
-  const conflicts = validateTasks(run.id, nextTasks);
+  const conflicts = validateTasks(run.id, nextTasks, resolveHolidayCalendar(run.planPeriod.year));
   const decisionLogs = [...run.decisionLogs, overrideLog];
   linkDecisionChains(decisionLogs);
   return {
@@ -1061,7 +1063,7 @@ export const adjustProjectTaskCount = (
     },
     now
   );
-  const conflicts = validateTasks(run.id, nextTasks);
+  const conflicts = validateTasks(run.id, nextTasks, resolveHolidayCalendar(run.planPeriod.year));
   const decisionLogs = [...run.decisionLogs, overrideLog];
   linkDecisionChains(decisionLogs);
   return {

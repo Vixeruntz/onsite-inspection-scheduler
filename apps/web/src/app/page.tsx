@@ -1877,6 +1877,7 @@ function ReadinessCenter({
   onNavigate: (view: View, params?: RouteState) => void;
 }) {
   const passedCount = planning.readiness.filter((gate) => gate.passed).length;
+  const gateCount = planning.readiness.length;
   const officialStatus = releaseStatus(run, planning);
   const firstTodo = buildReleaseTodos(issueBoard)[0];
   const canGenerateOfficialRun = planning.canGenerateOfficial && run.audit.publishable;
@@ -1902,7 +1903,7 @@ function ReadinessCenter({
             <MetricAction href={viewHref("projectInput", { projectStatus: "missing_fields", section: "projectTable" })} label="待补数据" onClick={(event) => { event.preventDefault(); onNavigate("projectInput", { projectStatus: "missing_fields", section: "projectTable" }); }} tone={issueBoard.summary.project_data_gap ? "bad" : "good"} value={issueBoard.summary.project_data_gap} />
             <MetricAction href={viewHref("schedule", { filter: "manual", section: "manualQueue" })} label="待人工" onClick={(event) => { event.preventDefault(); onNavigate("schedule", { filter: "manual", section: "manualQueue" }); }} tone={issueBoard.summary.manual_confirm ? "warn" : "good"} value={issueBoard.summary.manual_confirm} />
             <MetricAction href={viewHref("schedule", { filter: "issues", section: "scheduleMatrix" })} label="时间冲突" onClick={(event) => { event.preventDefault(); onNavigate("schedule", { filter: "issues", section: "scheduleMatrix" }); }} tone={issueBoard.summary.time_conflict ? "bad" : "good"} value={issueBoard.summary.time_conflict} />
-            <MetricAction href={viewHref("readiness", { section: "prepSummary" })} label="准备项" onClick={(event) => { event.preventDefault(); navigatePrepSummary(); }} tone={passedCount === 3 ? "good" : "warn"} value={`${passedCount}/3`} />
+            <MetricAction href={viewHref("readiness", { section: "prepSummary" })} label="准备项" onClick={(event) => { event.preventDefault(); navigatePrepSummary(); }} tone={passedCount === gateCount ? "good" : "warn"} value={`${passedCount}/${gateCount}`} />
           </div>
         </div>
         <div className="hero-actions">

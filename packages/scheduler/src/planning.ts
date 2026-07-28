@@ -13,6 +13,7 @@ import type {
   RuleSet,
   SchedulingRun
 } from "@inspection/domain";
+import { hasHolidayCalendar } from "./calendar.js";
 
 type PlanningWorkspaceOptions = {
   year: number;
@@ -283,6 +284,8 @@ export const createPlanningYearWorkspace = (options: PlanningWorkspaceOptions): 
   const projectValid = !projectChangeSet.issues.some((issue) => issue.severity === "block");
   const peopleValid = !rosterVersion.issues.some((issue) => issue.severity === "block");
   const rulesPassed = ruleReport.status === "ready";
+  // A2 第四道闸门：目标年度的节假日安排必须已维护，否则排期会静默沿用上一年日历。
+  const calendarPassed = hasHolidayCalendar(options.year);
   const readiness = [
     gate(
       {
@@ -322,6 +325,32 @@ export const createPlanningYearWorkspace = (options: PlanningWorkspaceOptions): 
         issues: ruleReport.issues
       },
       now
+    ),
+    gate(
+      {
+        key: "calendar",
+        label: "节假日安排",
+        status: calendarPassed ? "ready" : "blocked",
+        passed: calendarPassed,
+        summary: calendarPassed
+          ? `${options.year} 年法定节假日与调休已维护`
+          : `尚未维护 ${options.year} 年的法定节假日与调休，排期会误排进节假日`,
+        issues: calendarPassed
+          ? []
+          : [
+              {
+                id: `calendar-missing-${options.year}`,
+                scope: "rule" as const,
+                severity: "block" as const,
+                title: "节假日安排未维护",
+                message: `未维护 ${options.year} 年的法定节假日与调休补班`,
+                field: null,
+                recordId: null,
+                suggestedAction: "补充该年度节假日安排后方可排期，否则会沿用上一年日历"
+              }
+            ]
+      },
+      now
     )
   ] satisfies ReadinessGate[];
 
@@ -334,8 +363,8 @@ export const createPlanningYearWorkspace = (options: PlanningWorkspaceOptions): 
     ruleset: options.ruleset,
     ruleReport,
     readiness,
-    canGenerateSandbox: projectValid && peopleValid,
-    canGenerateOfficial: projectPassed && peoplePassed && rulesPassed,
+    canGenerateSandbox: projectValid && peopleValid && calendarPassed,
+    canGenerateOfficial: projectPassed && peoplePassed && rulesPassed && calendarPassed,
     activeSnapshotId: projectChangeSet.snapshotId,
     currentRunId: options.currentRun.id
   };

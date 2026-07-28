@@ -108,7 +108,37 @@ export const isCompleteWorkWeek = (mondayIso: string, calendar: HolidayCalendar)
   return true;
 };
 
-export const availableWeeks = (year: number, calendar = china2026HolidayCalendar) =>
+/**
+ * 已维护节假日安排的年度。新增年度时在此登记，不要依赖任何默认回退——
+ * 默认回退会让跨年度排期静默沿用旧年日历，把检查排进法定节假日且不告警。
+ */
+const holidayCalendars = new Map<number, HolidayCalendar>([[2026, china2026HolidayCalendar]]);
+
+export const registerHolidayCalendar = (calendar: HolidayCalendar) => {
+  holidayCalendars.set(calendar.year, calendar);
+};
+
+export const hasHolidayCalendar = (year: number) => holidayCalendars.has(year);
+
+export const listHolidayCalendarYears = () => [...holidayCalendars.keys()].sort((a, b) => a - b);
+
+export class MissingHolidayCalendarError extends Error {
+  readonly year: number;
+
+  constructor(year: number) {
+    super(`未维护 ${year} 年的节假日安排，无法排期。请先在年度准备中补充该年度的法定节假日与调休补班。`);
+    this.name = "MissingHolidayCalendarError";
+    this.year = year;
+  }
+}
+
+export const resolveHolidayCalendar = (year: number): HolidayCalendar => {
+  const calendar = holidayCalendars.get(year);
+  if (!calendar) throw new MissingHolidayCalendarError(year);
+  return calendar;
+};
+
+export const availableWeeks = (year: number, calendar: HolidayCalendar = resolveHolidayCalendar(year)) =>
   eachMonday(year).filter((monday) => isCompleteWorkWeek(monday, calendar));
 
 export const monthOf = (isoDate: string) => parseIsoDate(isoDate).getMonth() + 1;
