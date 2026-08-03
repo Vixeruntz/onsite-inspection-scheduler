@@ -108,6 +108,7 @@ import {
   type ProjectSchedulingReadiness,
   type ProjectSchedulingStatus
 } from "./project-fields.js";
+import { useProjectDraft } from "./use-project-draft.js";
 
 type View = "readiness" | "projectInput" | "peopleInput" | "rulesInput" | "schedule" | "tasks" | "export" | "archive";
 type RuleUrlPanel = "draft" | "impact" | "evidence" | "simulation";
@@ -2296,10 +2297,61 @@ function ProjectInputView({
   ] as const;
   const [query, setQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState<ProjectReadinessFilter>("all");
-  const [draft, setDraft] = useState<Project | null>(null);
-  // 抽屉打开时的字段基线，用于判断是否有未保存修改（F7 脏状态守卫）
-  const pristineDraftRef = useRef<string | null>(null);
-  const [isProjectDrawerOpen, setIsProjectDrawerOpen] = useState(false);
+  const [projectActionMessage, setProjectActionMessage] = useState("");
+
+  // 草稿状态机整体交给 useProjectDraft；路由回写与标签同步按视图注入。
+  // 同名解构是为了让抽屉里已有的两百多处引用保持不变——这次是纯搬迁，不改行为。
+  const {
+    draft,
+    isOpen: isProjectDrawerOpen,
+    readiness: draftReadiness,
+    activeRequirement,
+    activeRequirementKey,
+    activeSection,
+    validationMessage,
+    saveState: projectSaveState,
+    postSaveNextAction,
+    isSectionOpen,
+    isFieldHighlighted,
+    requirementForSection: sectionRequirement,
+    open: openProjectEditor,
+    close: closeProjectDrawer,
+    updateDraft,
+    setFieldRef,
+    toggleSection: handleProjectSectionToggle,
+    focusRequirement,
+    save: saveDraft,
+    saveAndAdvance: saveDraftAndValidate,
+    isRouteSuppressed,
+    setValidationMessage,
+    setSaveState: setProjectSaveState,
+    setPostSaveNextAction
+  } = useProjectDraft({
+    request,
+    syncTags: (project) => syncProjectTags(project, tagLibrary),
+    routeField: routeState.field ?? null,
+    toReadableError: readableApiError,
+    onOpened: (projectId, requirementKey) => {
+      if (typeof window === "undefined") return;
+      window.history.pushState(
+        null,
+        "",
+        viewHref("projectInput", {
+          project: projectId,
+          field: requirementKey ?? undefined,
+          projectStatus: statusFilter,
+          section: "projectTable"
+        })
+      );
+    },
+    onClosed: () => {
+      if (typeof window === "undefined") return;
+      window.history.pushState(null, "", viewHref("projectInput", { projectStatus: statusFilter, section: "projectTable" }));
+    },
+    onSaved: () => {
+      setProjectActionMessage("项目信息已保存，项目池需重新冻结后再生成或发布排期。");
+    }
+  });
   const [selectedProjectIds, setSelectedProjectIds] = useState<string[]>([]);
   const [isBulkDeleteConfirmOpen, setIsBulkDeleteConfirmOpen] = useState(false);
   const [isEnergyWorkbenchOpen, setIsEnergyWorkbenchOpen] = useState(false);
@@ -2310,21 +2362,12 @@ function ProjectInputView({
     accountMonitored: "keep",
     repayClean3y: "keep"
   });
-  const [activeRequirementKey, setActiveRequirementKey] = useState<string | null>(null);
-  const [activeRequirementRevealToken, setActiveRequirementRevealToken] = useState(0);
-  const [validationMessage, setValidationMessage] = useState("");
-  const [projectSaveState, setProjectSaveState] = useState<ProjectSaveState>("idle");
-  const [postSaveNextAction, setPostSaveNextAction] = useState<ProjectPostSaveNextAction>("none");
-  const [projectActionMessage, setProjectActionMessage] = useState("");
   const [bulkDeleteMessage, setBulkDeleteMessage] = useState("");
   const [energyBulkMessage, setEnergyBulkMessage] = useState("");
-  const [openProjectSections, setOpenProjectSections] = useState<ProjectFieldSection[]>(coreProjectFieldSections);
   const [importMessage, setImportMessage] = useState("");
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const tableSectionRef = useRef<HTMLElement | null>(null);
   const energyWorkbenchRef = useRef<HTMLElement | null>(null);
-  const fieldRefs = useRef<Record<string, HTMLElement | null>>({});
-  const suppressedProjectRouteRef = useRef<string | null>(null);
   const readinessByProject = new Map(projects.map((project) => [project.id, projectSchedulingReadiness(project)]));
   const schedulingReadyProjects = projects.filter((project) => readinessByProject.get(project.id)?.status === "ready");
   const missingFieldProjects = projects.filter((project) => readinessByProject.get(project.id)?.status === "missing_fields");
@@ -2366,36 +2409,9 @@ function ProjectInputView({
     repayClean3y: energyPendingProjects.filter((project) => energyFieldMissing(project, "repayClean3y")).length
   } satisfies Record<EnergyMissingFilter, number>;
 
-  const updateDraft = (patch: Partial<Project>) => {
-    if (!draft) return;
-    setDraft(syncProjectTags({ ...draft, ...patch }, tagLibrary));
-  };
-  const setFieldRef = (fieldName: string) => (node: HTMLElement | null) => {
-    fieldRefs.current[fieldName] = node;
-  };
-  const projectRouteKey = (projectId?: string | null, field?: string | null) => `${projectId ?? ""}:${field ?? ""}`;
-  const openProjectEditor = (project: Project, requirementKey?: string | null) => {
-    suppressedProjectRouteRef.current = null;
-    const fieldRequirements = getProjectFieldRequirements(project);
-    const targetRequirement = requirementKey
-      ? fieldRequirements.find((item) => item.key === requirementKey || item.fieldNames.includes(requirementKey)) ?? null
-      : fieldRequirements[0] ?? null;
-    setDraft(project);
-    pristineDraftRef.current = JSON.stringify(projectSavePayload(project));
-    setIsProjectDrawerOpen(true);
-    setActiveRequirementKey(targetRequirement?.key ?? null);
-    setOpenProjectSections(coreProjectFieldSections);
-    if (requirementKey && targetRequirement) setActiveRequirementRevealToken((current) => current + 1);
-    setValidationMessage("");
-    setProjectSaveState("idle");
-    setPostSaveNextAction("none");
-    if (typeof window !== "undefined") {
-      window.history.pushState(null, "", viewHref("projectInput", { project: project.id, field: requirementKey ?? undefined, projectStatus: statusFilter, section: "projectTable" }));
-    }
-  };
   useEffect(() => {
     if (!routeState.project) return;
-    if (suppressedProjectRouteRef.current === projectRouteKey(routeState.project, routeState.field)) return;
+    if (isRouteSuppressed(routeState.project, routeState.field)) return;
     const project = projects.find((item) => item.id === routeState.project);
     if (!project) return;
     openProjectEditor(project, routeState.field ?? null);
@@ -2420,68 +2436,6 @@ function ProjectInputView({
       scrollToSectionElement(tableSectionRef.current);
     }
   }, [routeState.projectStatus, routeState.section]);
-  const handleProjectSectionToggle = (section: ProjectFieldSection, open: boolean) => {
-    setOpenProjectSections((current) => {
-      if (open) return [...new Set([...current, section])];
-      return current.filter((item) => item !== section);
-    });
-  };
-  const focusRequirement = (requirement: ProjectFieldRequirement) => {
-    setActiveRequirementKey(requirement.key);
-    setOpenProjectSections((current) => [...new Set([...current, requirement.section])]);
-    setActiveRequirementRevealToken((current) => current + 1);
-  };
-  const persistProjectDraft = async () => {
-    if (!draft) return null;
-    const validationError = validateProjectDraft(draft);
-    if (validationError) {
-      setProjectSaveState("error");
-      setPostSaveNextAction("none");
-      setValidationMessage(validationError);
-      return null;
-    }
-    setProjectSaveState("saving");
-    setPostSaveNextAction("none");
-    setValidationMessage("正在保存并重新校验项目字段...");
-    try {
-      const saved = await request<Project>(`/projects/${draft.id}`, { method: "PATCH", body: JSON.stringify(projectSavePayload(draft)) });
-      suppressedProjectRouteRef.current = projectRouteKey(saved.id, routeState.field ?? activeRequirementKey);
-      setProjectSaveState("success");
-      return saved;
-    } catch (error) {
-      setProjectSaveState("error");
-      setPostSaveNextAction("none");
-      setValidationMessage(error instanceof Error ? readableApiError(error.message) : "保存失败，请稍后重试。");
-      return null;
-    }
-  };
-  const saveDraft = async () => {
-    if (!draft) return;
-    const saved = await persistProjectDraft();
-    if (!saved) return;
-    setProjectActionMessage("项目信息已保存，项目池需重新冻结后再生成或发布排期。");
-    closeProjectDrawer({ force: true });
-  };
-  const saveDraftAndValidate = async () => {
-    if (!draft) return;
-    const saved = await persistProjectDraft();
-    if (!saved) return;
-    const nextReadiness = projectSchedulingReadiness(saved);
-    const nextRequirement = nextReadiness.fieldRequirements[0] ?? null;
-    setDraft(saved);
-    pristineDraftRef.current = JSON.stringify(projectSavePayload(saved));
-    setActiveRequirementKey(nextRequirement?.key ?? null);
-    if (nextRequirement) {
-      setPostSaveNextAction("continue_fields");
-      setOpenProjectSections((current) => [...new Set([...coreProjectFieldSections, ...current, nextRequirement.section])]);
-      setActiveRequirementRevealToken((current) => current + 1);
-      setValidationMessage(`已保存。仍需补充：${nextReadiness.missingFields.join("、")}`);
-    } else {
-      setPostSaveNextAction("freeze_projects");
-      setOpenProjectSections(coreProjectFieldSections);
-      setValidationMessage("项目字段已完整，下一步请重新冻结项目池。");
-    }
-  };
   const addProject = async () => {
     const project = await request<Project>("/projects", { method: "POST", body: JSON.stringify({ name: "新增项目" }) });
     openProjectEditor(project);
@@ -2556,8 +2510,8 @@ function ProjectInputView({
       setIsBulkDeleteConfirmOpen(false);
       setBulkDeleteMessage(`已移出 ${result.deletedCount} 个项目，项目池需重新冻结`);
       if (draft && idSet.has(draft.id)) {
-        setIsProjectDrawerOpen(false);
-        setDraft(null);
+        // 项目已被移出，强制关闭且不提示保存——保存目标已不存在。
+        closeProjectDrawer({ force: true });
       }
       if (typeof window !== "undefined" && routeState.project && idSet.has(routeState.project)) {
         window.history.pushState(null, "", viewHref("projectInput", { projectStatus: statusFilter, section: "projectTable" }));
@@ -2641,14 +2595,7 @@ function ProjectInputView({
       helperText: "筛选需要补充必要字段的项目"
     }
   ];
-  const draftReadiness = draft ? projectSchedulingReadiness(draft) : null;
   const draftRuleImpacts = draft ? ruleImpactsByProject.get(draft.id) ?? [] : [];
-  const activeRequirement = draftReadiness?.fieldRequirements.find((item) => item.key === activeRequirementKey) ?? draftReadiness?.fieldRequirements[0] ?? null;
-  const activeSection = activeRequirement?.section ?? null;
-  const isSectionOpen = (section: ProjectFieldSection) => openProjectSections.includes(section);
-  const sectionRequirement = (section: ProjectFieldSection) =>
-    activeRequirement?.section === section ? activeRequirement : null;
-  const isFieldHighlighted = (fieldName: string) => activeRequirement?.fieldNames.includes(fieldName) ?? false;
   const openFirstMissingProject = () => {
     const project = missingFieldProjects[0];
     if (!project) return;
@@ -2663,44 +2610,7 @@ function ProjectInputView({
     }
     scrollToSectionElement(tableSectionRef.current);
   };
-  const projectDraftDirty = () =>
-    Boolean(draft) &&
-    pristineDraftRef.current !== null &&
-    JSON.stringify(projectSavePayload(draft!)) !== pristineDraftRef.current;
 
-  const closeProjectDrawer = (options?: { force?: boolean }) => {
-    // F7：此前 Esc / 点遮罩会直接关闭抽屉，已输入但未保存的内容静默丢失。
-    if (!options?.force && projectDraftDirty()) {
-      const confirmed =
-        typeof window === "undefined" ||
-        window.confirm("有未保存的修改，关闭后将丢失。确定要关闭吗？");
-      if (!confirmed) return;
-    }
-    pristineDraftRef.current = null;
-    suppressedProjectRouteRef.current = projectRouteKey(routeState.project ?? draft?.id, routeState.field);
-    setIsProjectDrawerOpen(false);
-    setDraft(null);
-    setValidationMessage("");
-    setProjectSaveState("idle");
-    setPostSaveNextAction("none");
-    if (typeof window !== "undefined") {
-      window.history.pushState(null, "", viewHref("projectInput", { projectStatus: statusFilter, section: "projectTable" }));
-    }
-  };
-
-  useEffect(() => {
-    if (!draft || !activeRequirement || !activeRequirementRevealToken) return;
-    const targetField = activeRequirement.fieldNames[0];
-    if (!targetField) return;
-    const timer = window.setTimeout(() => {
-      const target = fieldRefs.current[targetField];
-      target?.scrollIntoView({ block: "center", behavior: "smooth" });
-      if (target instanceof HTMLInputElement || target instanceof HTMLSelectElement || target instanceof HTMLTextAreaElement) {
-        target.focus();
-      }
-    }, 0);
-    return () => window.clearTimeout(timer);
-  }, [activeRequirementRevealToken, draft?.id, activeRequirement?.key]);
 
   return (
     <div className="stack">
@@ -3145,8 +3055,8 @@ function ProjectInputView({
         onClose={closeProjectDrawer}
         onFreezeProjects={freezeProjects}
         onFocusRequirement={focusRequirement}
-        onSave={saveDraft}
-        onSaveAndValidate={saveDraftAndValidate}
+        onSave={() => void saveDraft()}
+        onSaveAndValidate={() => void saveDraftAndValidate()}
         onSectionToggle={handleProjectSectionToggle}
         onUpdate={updateDraft}
         open={isProjectDrawerOpen}
