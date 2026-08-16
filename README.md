@@ -263,3 +263,19 @@ npm run reconcile
 - `packages/domain`：共享类型、枚举、Zod schema
 - `packages/scheduler`：规则引擎、五步管道、审计、diff、导入导出
 - `prisma/schema.prisma`：PostgreSQL 数据模型与 append-only 约束迁移说明
+
+### `apps/web/src/app` 的分层
+
+页面壳（导航、视图切换、工作区拉取）留在 `page.tsx`，其余按「判定 / 文案 / 界面」分开，
+目的是让业务口径能脱离 React 单独测试：
+
+| 层 | 文件 | 职责 |
+| --- | --- | --- |
+| 路由 | `routing.ts` | 视图枚举、URL 查询参数解析与拼接、各页标题 |
+| 文案 | `labels.ts`、`tags.ts` | 业务语言映射、制度引用格式、标签分组 |
+| 判定 | `readiness.ts`、`plan-status.ts`、`rule-drafts.ts`、`schedule-model.ts`、`schedule-filters.ts` | 字段完整度、发布前待办与落点、规则草稿状态机、排期筛选口径 |
+| 数据 | `workspace-client.ts` | 工作区拉取、生成进度、接口回退口径 |
+| 界面 | `ui/primitives.tsx`、`views/*.tsx` | 跨视图复用的展示原子，以及六个业务页面 |
+
+判定层是纯函数，对应的回归在 `routing.test.ts`、`schedule-filters.test.ts`、
+`schedule-model.test.ts`、`plan-status.test.ts`。

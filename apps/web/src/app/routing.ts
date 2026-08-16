@@ -157,3 +157,14 @@ export const routeStateFromLocation = (): RouteState => {
     checkType: get("checkType")
   };
 };
+
+/** 各视图的标题与副标题；排期页标题依赖 run，另行拼装。 */
+export const viewMetaBase: Record<Exclude<View, "schedule">, { title: string; subtitle: string }> = {
+  readiness: { title: "首页 · 2026 现场检查准备", subtitle: "一眼确认项目、人员、规则是否可以开始排期" },
+  projectInput: { title: "项目维护 · 年度项目池", subtitle: "样表导入、差异确认、字段校验、快照冻结" },
+  peopleInput: { title: "人员维护 · 排期人员池", subtitle: "维护参与排期所需的人员、职责、能力、归属和产能字段" },
+  rulesInput: { title: "规则维护 · 草稿与覆盖审计", subtitle: "规则继承、检查口径编辑、试算与待补全口径闸门" },
+  tasks: { title: "执行追踪 · 检查任务台账", subtitle: "发布后的任务状态、完成日期和报告引用" },
+  export: { title: "导出中心 · 计划表输出", subtitle: "年度计划、问题清单、审计说明、人员产能、月度负荷" },
+  archive: { title: "归档 · 正式排期台账", subtitle: "管理已生成的正式排期、归档状态和编辑锁定" }
+};

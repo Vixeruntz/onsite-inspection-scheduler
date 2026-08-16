@@ -1,6 +1,7 @@
 import type {
   AssigneePoolMode,
   BusinessRuleItem,
+  RuleEvidence,
   SchedulingRun,
   Task
 } from "@inspection/domain";
@@ -179,3 +180,29 @@ export const taskMissingItems = (task: Task) => {
 
 export const taskShortTitle = (task: Task) =>
   `${task.checkType === "onsite" ? "现场" : "非现场"}第 ${task.occurrenceIndex} 次`;
+
+/** 人员在检查流程中承担的职责（制度第二章职责与分工）。 */
+export const personResponsibilityLabels: Record<string, string> = {
+  asset_management_owner: "资产管理部主责",
+  business_owner: "业务部门主责",
+  business_support: "业务部门配合",
+  report_owner: "检查报告填写",
+  rectification_owner: "整改跟进"
+};
+
+export const evidenceLabel = (evidence: RuleEvidence) => {
+  const citation = evidence.policyCitation;
+  return [citation.articleNo, citation.articleTitle, citation.clauseLabel].filter(Boolean).join(" · ");
+};
+
+/** 制度引用的显示格式：完整条文标签、以及卡片上用的短引用。 */
+export const compactDocName = (source: string) => source.replace(" CRL/ZC-2024-001-07", "");
+
+export const citationLabel = (evidence: RuleEvidence | undefined) =>
+  evidence?.policyCitation?.citationLabel ?? evidence?.sourceParagraph ?? "待补充依据";
+
+export const shortCitation = (evidence: RuleEvidence | undefined) => {
+  if (!evidence) return "待补充依据";
+  const citation = evidence.policyCitation;
+  return citation ? `${citation.chapterTitle} · ${citation.articleNo}` : evidence.sourceParagraph;
+};
