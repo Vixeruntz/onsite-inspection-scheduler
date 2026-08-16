@@ -1,7 +1,20 @@
 import { runToWorkbook, workbookToBuffer } from "@inspection/scheduler";
 import type { Project, SchedulingRun } from "@inspection/domain";
+import { authorizeRoute, type RouteDefinition } from "../../../../../api/src/routes.js";
+import { workspaceService } from "../backend/workspace-runtime.js";
 
 export const dynamic = "force-dynamic";
+export const runtime = "nodejs";
+
+/**
+ * 导出不在 workspaceRoutes 表里。构造最小定义，交给 authorizeRoute 按普通业务接口判定。
+ * 不设 publicRead：工作簿含客户名称、集团归属、风险分类、敞口金额。
+ */
+const exportRoute: RouteDefinition = {
+  method: "GET",
+  path: "export",
+  handler: () => undefined
+};
 
 type WorkspaceExportSummary = {
   projects: Project[];
@@ -10,8 +23,6 @@ type WorkspaceExportSummary = {
   asset7Run?: SchedulingRun | null;
   officialRuns?: SchedulingRun[];
 };
-
-const apiBase = process.env.API_BASE_URL ?? process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://localhost:4000";
 
 const jsonError = (message: string, status: number) =>
   Response.json({ error: message }, { status, headers: { "Cache-Control": "no-store" } });
@@ -39,11 +50,16 @@ const pickRun = (workspace: WorkspaceExportSummary, requestedRunId: string | nul
 };
 
 export const GET = async (request: Request) => {
+  const access = authorizeRoute(exportRoute, {
+    authorization: request.headers.get("authorization"),
+    token: request.headers.get("x-workspace-token") ?? request.headers.get("x-workspace-admin-token")
+  });
+  if (!access.allowed) return jsonError(access.reason, access.status);
+
   let workspace: WorkspaceExportSummary;
   try {
-    const response = await fetch(`${apiBase.replace(/\/$/, "")}/workspace`, { cache: "no-store" });
-    if (!response.ok) return jsonError("后台数据不可用，无法导出当前方案", 503);
-    workspace = await response.json() as WorkspaceExportSummary;
+    // 与 /api/backend 共用进程内单例。原先 HTTP 回环不带令牌，开鉴权后会被挡成 401，导出再误报 503。
+    workspace = workspaceService().summary();
   } catch {
     return jsonError("后台数据不可用，无法导出当前方案", 503);
   }
