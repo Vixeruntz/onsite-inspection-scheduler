@@ -82,6 +82,12 @@ export const workspaceRoutes: RouteDefinition[] = [
   { method: "GET", path: "workspace", handler: (r) => r.service.summary() },
   {
     method: "GET",
+    path: "admin/workspace-state",
+    adminOnly: true,
+    handler: (r) => r.service.workspaceStateStatus()
+  },
+  {
+    method: "GET",
     path: "admin/workspace-snapshot",
     adminOnly: true,
     handler: (r) => r.service.workspaceSnapshot()
@@ -357,11 +363,12 @@ export const workspaceAccessWarning = () => {
 /**
  * 工作区状态是进程内单例，靠 WORKSPACE_STATE_PATH 落成文件才能跨重启保留。
  * 未配置时，一次重启就会丢掉全部项目维护、人工调整和已生成的排期。
+ * 非生产返回 null，避免本地开发被噪音打扰。
  */
 export const workspacePersistenceWarning = () => {
   if (process.env.WORKSPACE_STATE_PATH?.trim()) return null;
   if (process.env.NODE_ENV !== "production") return null;
-  return "警告：未设置 WORKSPACE_STATE_PATH，工作区状态只存在于内存中，重启即丢失全部维护数据和排期结果。";
+  return "未设置 WORKSPACE_STATE_PATH。工作区状态只存在于内存中，重启即丢失全部项目维护、人工调整和已生成排期。请将 WORKSPACE_STATE_PATH 设为可持久化路径（例如 /data/workspace-state.json）后再启动。";
 };
 
 /**
@@ -372,5 +379,30 @@ export const workspacePersistenceWarning = () => {
 export const workspaceReplicaWarning = (replicas = process.env.WORKSPACE_REPLICAS) => {
   const count = Number(replicas);
   if (!Number.isFinite(count) || count <= 1) return null;
-  return `警告：检测到副本数 ${count}。工作区状态是进程内单例，多副本会各自持有一份互不可见的数据。请保持单副本，或先接入数据库。`;
+  return `检测到 WORKSPACE_REPLICAS=${count}。工作区状态是进程内单例，多副本会各自持有一份互不可见的数据，极难排查。请将 WORKSPACE_REPLICAS 设为 1 并保持单副本部署，或先接入数据库。`;
+};
+
+/**
+ * 生产环境缺持久化路径或多副本时拒绝启动；非生产只告警。
+ * 判定集中在这里，两个宿主（Nest `main.ts` 与 Next `workspace-runtime.ts`）共用，
+ * 避免只改 API 进程、生产实际跑的 Web 宿主仍悄悄丢数据。
+ */
+export const enforceWorkspaceRuntimeGuards = () => {
+  const persistence = workspacePersistenceWarning();
+  const replica = workspaceReplicaWarning();
+  const access = workspaceAccessWarning();
+
+  if (process.env.NODE_ENV === "production") {
+    const fatal = [persistence, replica].filter((item): item is string => Boolean(item));
+    if (fatal.length > 0) {
+      for (const message of fatal) {
+        console.error(`拒绝启动：${message}`);
+      }
+      process.exit(1);
+    }
+  }
+
+  for (const warning of [access, persistence, replica]) {
+    if (warning) console.warn(warning);
+  }
 };

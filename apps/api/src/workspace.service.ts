@@ -183,12 +183,71 @@ export class WorkspaceService {
     };
   }
 
+  /** 给运维确认「持久化真的在发生」，而不是只能看到没报错。 */
+  workspaceStateStatus() {
+    const backups = this.existingSnapshotBackups();
+    if (!this.statePath) {
+      return {
+        statePath: null,
+        lastPersistedAt: null,
+        bytes: 0,
+        backupCount: 0
+      };
+    }
+    if (!fs.existsSync(this.statePath)) {
+      return {
+        statePath: this.statePath,
+        lastPersistedAt: null,
+        bytes: 0,
+        backupCount: backups.length
+      };
+    }
+    const stat = fs.statSync(this.statePath);
+    return {
+      statePath: this.statePath,
+      lastPersistedAt: stat.mtime.toISOString(),
+      bytes: stat.size,
+      backupCount: backups.length
+    };
+  }
+
+  private snapshotBackupPath(generation: 1 | 2 | 3) {
+    return `${this.statePath}.${generation}`;
+  }
+
+  private existingSnapshotBackups() {
+    if (!this.statePath) return [];
+    return ([1, 2, 3] as const)
+      .map((generation) => this.snapshotBackupPath(generation))
+      .filter((backupPath) => fs.existsSync(backupPath));
+  }
+
+  private snapshotReadError(targetPath: string, error: unknown) {
+    const backups = this.existingSnapshotBackups();
+    const backupHint = backups.length ? `可用备份：${backups.join("、")}` : "没有可用备份";
+    return `无法读取工作区持久化快照 ${targetPath}: ${error instanceof Error ? error.message : String(error)}。${backupHint}`;
+  }
+
   private loadPersistedState() {
-    if (!this.statePath || !fs.existsSync(this.statePath)) return;
-    try {
-      this.applyWorkspaceSnapshot(JSON.parse(fs.readFileSync(this.statePath, "utf8")) as WorkspaceSnapshot);
-    } catch (error) {
-      throw new Error(`无法读取工作区持久化快照 ${this.statePath}: ${error instanceof Error ? error.message : String(error)}`);
+    if (!this.statePath) return;
+
+    if (fs.existsSync(this.statePath)) {
+      try {
+        this.applyWorkspaceSnapshot(JSON.parse(fs.readFileSync(this.statePath, "utf8")) as WorkspaceSnapshot);
+        return;
+      } catch (error) {
+        throw new Error(this.snapshotReadError(this.statePath, error));
+      }
+    }
+
+    // 主文件不在时依次尝试 .1/.2/.3，覆盖「轮转后写入中断」或主快照被删的情况。
+    for (const backupPath of this.existingSnapshotBackups()) {
+      try {
+        this.applyWorkspaceSnapshot(JSON.parse(fs.readFileSync(backupPath, "utf8")) as WorkspaceSnapshot);
+        return;
+      } catch {
+        // 这份备份也读不了，试下一份
+      }
     }
   }
 
@@ -235,10 +294,23 @@ export class WorkspaceService {
     };
   }
 
+  /** 写入前把当前快照轮转为 .1，原 .1→.2、.2→.3，.3 丢弃。写入本身仍是 tmp + rename。 */
+  private rotatePersistedSnapshots() {
+    if (!this.statePath || !fs.existsSync(this.statePath)) return;
+    const backup3 = this.snapshotBackupPath(3);
+    const backup2 = this.snapshotBackupPath(2);
+    const backup1 = this.snapshotBackupPath(1);
+    if (fs.existsSync(backup3)) fs.unlinkSync(backup3);
+    if (fs.existsSync(backup2)) fs.renameSync(backup2, backup3);
+    if (fs.existsSync(backup1)) fs.renameSync(backup1, backup2);
+    fs.renameSync(this.statePath, backup1);
+  }
+
   private persistState() {
     if (!this.statePath) return;
     const targetDir = path.dirname(this.statePath);
     fs.mkdirSync(targetDir, { recursive: true });
+    this.rotatePersistedSnapshots();
     const tmpPath = `${this.statePath}.${process.pid}.${Date.now()}.tmp`;
     fs.writeFileSync(tmpPath, `${JSON.stringify(this.workspaceSnapshot(), null, 2)}\n`);
     fs.renameSync(tmpPath, this.statePath);

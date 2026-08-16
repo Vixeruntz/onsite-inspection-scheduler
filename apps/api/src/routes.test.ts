@@ -41,11 +41,12 @@ describe("workspace route table", () => {
   });
 
   it("marks the snapshot routes as admin-only and the import route as multipart", () => {
+    expect(matchRoute("GET", segmentsOf("admin/workspace-state"))?.route.adminOnly).toBe(true);
     expect(matchRoute("GET", segmentsOf("admin/workspace-snapshot"))?.route.adminOnly).toBe(true);
     expect(matchRoute("POST", segmentsOf("admin/workspace-snapshot/restore"))?.route.adminOnly).toBe(true);
     expect(matchRoute("POST", segmentsOf("planning-years/2026/projects/import"))?.route.multipart).toBe(true);
     // Everything else must not accidentally inherit the admin guard.
-    expect(workspaceRoutes.filter((route) => route.adminOnly)).toHaveLength(2);
+    expect(workspaceRoutes.filter((route) => route.adminOnly)).toHaveLength(3);
   });
 
   it("decodes percent-encoded path parameters", () => {

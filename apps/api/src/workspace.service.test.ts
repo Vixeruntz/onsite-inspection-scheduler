@@ -285,10 +285,78 @@ describe("WorkspaceService snapshot persistence", () => {
 
     fs.rmSync(tempDir, { recursive: true, force: true });
   });
+
+  it("rotates previous snapshots into .1/.2/.3 before each persist", () => {
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "inspection-workspace-"));
+    const statePath = path.join(tempDir, "workspace-state.json");
+    process.env.WORKSPACE_STATE_PATH = statePath;
+
+    const service = new WorkspaceService();
+    service.updateProject("T27", { name: "轮转-1" });
+    service.updateProject("T27", { name: "轮转-2" });
+    service.updateProject("T27", { name: "轮转-3" });
+    service.updateProject("T27", { name: "轮转-4" });
+
+    expect(fs.existsSync(`${statePath}.1`)).toBe(true);
+    expect(fs.existsSync(`${statePath}.2`)).toBe(true);
+    expect(fs.existsSync(`${statePath}.3`)).toBe(true);
+
+    const current = JSON.parse(fs.readFileSync(statePath, "utf8")) as { workspace: { projects: Array<{ id: string; name: string }> } };
+    const backup1 = JSON.parse(fs.readFileSync(`${statePath}.1`, "utf8")) as { workspace: { projects: Array<{ id: string; name: string }> } };
+    const backup2 = JSON.parse(fs.readFileSync(`${statePath}.2`, "utf8")) as { workspace: { projects: Array<{ id: string; name: string }> } };
+    const backup3 = JSON.parse(fs.readFileSync(`${statePath}.3`, "utf8")) as { workspace: { projects: Array<{ id: string; name: string }> } };
+    const nameOf = (snapshot: typeof current) => snapshot.workspace.projects.find((project) => project.id === "T27")?.name;
+
+    expect(nameOf(current)).toBe("轮转-4");
+    expect(nameOf(backup1)).toBe("轮转-3");
+    expect(nameOf(backup2)).toBe("轮转-2");
+    expect(nameOf(backup3)).toBe("轮转-1");
+    expect(service.workspaceStateStatus().backupCount).toBe(3);
+
+    fs.rmSync(tempDir, { recursive: true, force: true });
+  });
+
+  it("lists available backup paths when the primary snapshot is unreadable", () => {
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "inspection-workspace-"));
+    const statePath = path.join(tempDir, "workspace-state.json");
+    process.env.WORKSPACE_STATE_PATH = statePath;
+
+    const service = new WorkspaceService();
+    service.updateProject("T27", { name: "主快照" });
+    service.updateProject("T27", { name: "备份一" });
+    fs.writeFileSync(statePath, "{not-json");
+
+    expect(() => new WorkspaceService()).toThrow(`${statePath}.1`);
+
+    fs.rmSync(tempDir, { recursive: true, force: true });
+  });
 });
 
 describe("Workspace snapshot admin token", () => {
   const snapshotRequest = { url: "/admin/workspace-snapshot" };
+
+  it("exposes persistence status on the admin workspace-state route", () => {
+    process.env.WORKSPACE_ADMIN_TOKEN = "secret-token";
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "inspection-workspace-"));
+    const statePath = path.join(tempDir, "workspace-state.json");
+    process.env.WORKSPACE_STATE_PATH = statePath;
+    const service = new WorkspaceService();
+    service.updateProject("T27", { name: "落盘可观测" });
+    const controller = new RunsController(service);
+
+    const status = controller.handleGet({ url: "/admin/workspace-state" }, "Bearer secret-token", undefined) as {
+      statePath: string;
+      lastPersistedAt: string;
+      bytes: number;
+      backupCount: number;
+    };
+    expect(status.statePath).toBe(statePath);
+    expect(status.bytes).toBeGreaterThan(0);
+    expect(status.lastPersistedAt).toBeTruthy();
+    expect(status.backupCount).toBe(0);
+
+    fs.rmSync(tempDir, { recursive: true, force: true });
+  });
 
   it("rejects snapshot export without the configured admin token", () => {
     process.env.WORKSPACE_ADMIN_TOKEN = "secret-token";
