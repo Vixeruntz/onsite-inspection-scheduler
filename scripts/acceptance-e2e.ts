@@ -18,9 +18,11 @@ import {
 } from "../packages/scheduler/src/index.js";
 import type { Project, SchedulingRun, TagDefinition, Task } from "@inspection/domain";
 
+type AcceptanceStatus = "pass" | "fail" | "skip";
+
 type AcceptanceCheck = {
   name: string;
-  ok: boolean;
+  status: AcceptanceStatus;
   detail: string;
 };
 
@@ -127,7 +129,17 @@ const requiredAssigneeReasons = [
 ];
 
 const assertCheck = (checks: AcceptanceCheck[], name: string, ok: boolean, detail: string) => {
-  checks.push({ name, ok, detail });
+  checks.push({ name, status: ok ? "pass" : "fail", detail });
+};
+
+const skipCheck = (checks: AcceptanceCheck[], name: string, detail: string) => {
+  checks.push({ name, status: "skip", detail });
+};
+
+const statusLabel: Record<AcceptanceStatus, string> = {
+  pass: "PASS",
+  fail: "FAIL",
+  skip: "SKIP"
 };
 
 const fetchJson = async <T>(url: string): Promise<T> => {
@@ -158,29 +170,26 @@ const optionalLiveApiCheck = async (checks: AcceptanceCheck[]) => {
     const manual = issues
       .filter((issue) => issue.kind === "manual_confirm")
       .reduce((sum, issue) => sum + issue.affectedProjectCount, 0);
-    checks.push({
-      name: "live-api-workspace",
-      ok:
-        workspace.projects.length > 0 &&
+    assertCheck(
+      checks,
+      "live-api-workspace",
+      workspace.projects.length > 0 &&
         workspace.people.length > 0 &&
         Boolean(candidate.id) &&
         ruleGap === candidate.audit.ruleGap &&
         manual === candidate.audit.pendingManual,
-      detail: `${workspace.projects.length} projects, ${workspace.people.length} people, ruleGap=${candidate.audit.ruleGap}, pendingManual=${candidate.audit.pendingManual}`
-    });
-    checks.push({
-      name: "live-api-tag-coverage",
-      ok:
-        (workspace.tagCoverageSummary?.projectTagCoverageRate ?? 0) > 0 &&
+      `${workspace.projects.length} projects, ${workspace.people.length} people, ruleGap=${candidate.audit.ruleGap}, pendingManual=${candidate.audit.pendingManual}`
+    );
+    assertCheck(
+      checks,
+      "live-api-tag-coverage",
+      (workspace.tagCoverageSummary?.projectTagCoverageRate ?? 0) > 0 &&
         (workspace.tagCoverageSummary?.relationPairs.length ?? 0) > 0,
-      detail: `projectCoverage=${workspace.tagCoverageSummary?.projectTagCoverageRate ?? 0}%, relationPairs=${workspace.tagCoverageSummary?.relationPairs.length ?? 0}`
-    });
+      `projectCoverage=${workspace.tagCoverageSummary?.projectTagCoverageRate ?? 0}%, relationPairs=${workspace.tagCoverageSummary?.relationPairs.length ?? 0}`
+    );
   } catch (error) {
-    checks.push({
-      name: "live-api-workspace",
-      ok: true,
-      detail: `skipped: ${error instanceof Error ? error.message : String(error)}`
-    });
+    // 联机检查可选：服务没起是跳过，不是通过。以前 ok: true 会在 CI 里假绿。
+    skipCheck(checks, "live-api-workspace", `服务未启动：${error instanceof Error ? error.message : String(error)}`);
   }
 };
 
@@ -204,27 +213,22 @@ const optionalWebExportCheck = async (checks: AcceptanceCheck[]) => {
     const scheduledProjectNames = workspace.projects.filter((project) => scheduledProjectIds.has(project.id)).map((project) => project.name);
     const scheduleText = JSON.stringify(scheduleRows);
     const hasCurrentProjectName = scheduledProjectNames.length === 0 || scheduledProjectNames.some((name) => scheduleText.includes(name));
-    checks.push({
-      name: "live-web-export",
-      ok:
-        response.ok &&
+    assertCheck(
+      checks,
+      "live-web-export",
+      response.ok &&
         response.headers.get("content-type")?.includes("spreadsheetml.sheet") === true &&
         bytes.byteLength > 1_000 &&
         summaryValue("项目总数") === candidate.audit.inputProjects &&
         summaryValue("免检/不纳入项目") === candidate.audit.excluded &&
         summaryValue("待人工任务") === candidate.audit.pendingManual &&
         hasCurrentProjectName,
-      detail:
-        `${response.status} ${response.headers.get("content-type") ?? ""} ${bytes.byteLength} bytes, ` +
+      `${response.status} ${response.headers.get("content-type") ?? ""} ${bytes.byteLength} bytes, ` +
         `summary projects=${summaryValue("项目总数")}/${candidate.audit.inputProjects}, ` +
         `manual=${summaryValue("待人工任务")}/${candidate.audit.pendingManual}, currentNames=${hasCurrentProjectName}`
-    });
+    );
   } catch (error) {
-    checks.push({
-      name: "live-web-export",
-      ok: true,
-      detail: `skipped: ${error instanceof Error ? error.message : String(error)}`
-    });
+    skipCheck(checks, "live-web-export", `服务未启动：${error instanceof Error ? error.message : String(error)}`);
   }
 };
 
@@ -513,7 +517,9 @@ const main = async () => {
   await optionalLiveApiCheck(checks);
   await optionalWebExportCheck(checks);
 
-  const failed = checks.filter((check) => !check.ok);
+  const passed = checks.filter((check) => check.status === "pass");
+  const failed = checks.filter((check) => check.status === "fail");
+  const skippedChecks = checks.filter((check) => check.status === "skip");
   await mkdir(path.dirname(outputPath), { recursive: true });
   await writeFile(
     outputPath,
@@ -561,8 +567,10 @@ const main = async () => {
 
   console.table(matrix);
   for (const check of checks) {
-    console.log(`${check.ok ? "PASS" : "FAIL"} ${check.name}: ${check.detail}`);
+    console.log(`${statusLabel[check.status]} ${check.name}: ${check.detail}`);
   }
+  const skipNote = skippedChecks.length > 0 ? "（服务未启动）" : "";
+  console.log(`验收：${passed.length} 项通过，${failed.length} 项失败，${skippedChecks.length} 项跳过${skipNote}`);
   console.log(`Acceptance matrix written to ${outputPath}`);
   console.log(`Rule/person/tag effectiveness matrix written to ${effectivenessPath}`);
   if (failed.length > 0) {

@@ -98,6 +98,10 @@ const assert = (condition: boolean, detail: string) => {
 const run = async () => {
   const webPort = await findFreePort(3100);
   const apiPort = await findFreePort(4100);
+  // 已启动的进程改不了环境变量；两个 next dev 还会争 .next。
+  // 另起一个带令牌的 API，专门验证「鉴权配了就真的生效」。
+  const gatedApiPort = await findFreePort(4200);
+  const accessToken = "runtime-verify-access-token";
   const checks: RuntimeCheck[] = [];
   const children: ChildProcess[] = [];
 
@@ -110,7 +114,11 @@ const run = async () => {
       PORT: String(webPort),
       API_BASE_URL: `http://127.0.0.1:${apiPort}`
     });
-    children.push(api, web);
+    const gatedApi = startProcess("api-auth", "npm", ["run", "start:api"], {
+      PORT: String(gatedApiPort),
+      WORKSPACE_ACCESS_TOKEN: accessToken
+    });
+    children.push(api, web, gatedApi);
 
     const webHome = await fetchWithRetry(`http://127.0.0.1:${webPort}/`);
     const webHomeText = await webHome.text();
@@ -524,6 +532,19 @@ const run = async () => {
         scheduledChain.some((item) => item.businessStepTitle === "人员安排") &&
         scheduledChain.some((item) => item.businessStepTitle === "时间安排"),
       detail: `${scheduledProjectId}: ${scheduledChain.length} explanations, steps=${[...new Set(scheduledChain.map((item) => item.businessStepTitle))].join("/")}`
+    });
+
+    // 开启鉴权后：业务接口无凭据必须 401，带令牌必须 200；/health 是唯一免鉴权路由。
+    const gatedBase = `http://127.0.0.1:${gatedApiPort}`;
+    const deniedWorkspace = await fetchWithRetry(`${gatedBase}/workspace`);
+    const allowedWorkspace = await fetchWithRetry(`${gatedBase}/workspace`, {
+      headers: { Authorization: `Bearer ${accessToken}` }
+    });
+    const publicHealth = await fetchWithRetry(`${gatedBase}/health`);
+    checks.push({
+      name: "api-access-token-gate",
+      ok: deniedWorkspace.status === 401 && allowedWorkspace.status === 200 && publicHealth.status === 200,
+      detail: `/workspace 无令牌=${deniedWorkspace.status}, Bearer=${allowedWorkspace.status}, /health 无令牌=${publicHealth.status}`
     });
 
     // The sample workbook is business data: it is gitignored and lives outside the
