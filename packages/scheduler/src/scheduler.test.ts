@@ -1,11 +1,36 @@
 import { describe, expect, it } from "vitest";
+import * as XLSX from "xlsx";
 import type { Person, Project } from "@inspection/domain";
+import { createAcceptanceFixture } from "./acceptance-fixtures.js";
+import { runToWorkbook } from "./exporter.js";
 import { createDemoWorkspace, demoProjects } from "./sample-data.js";
-import { china2026HolidayCalendar, isCompleteWorkWeek } from "./calendar.js";
+import {
+  availableWeeks,
+  china2026HolidayCalendar,
+  createHolidayCalendar,
+  hasHolidayCalendar,
+  holidayCalendarFor,
+  isCompleteWorkWeek,
+  registerHolidayCalendar,
+  supportedHolidayCalendarYears,
+  unregisterHolidayCalendar
+} from "./calendar.js";
 import { evaluateCondition } from "./rule-engine.js";
-import { generateRun, isRunLocked, latestRunEndDate, overrideDecision, publish } from "./scheduler.js";
+import {
+  DEFAULT_ONSITE_PER_WEEK,
+  generateRun,
+  isRunLocked,
+  latestRunEndDate,
+  overrideDecision,
+  publish
+} from "./scheduler.js";
 import { businessRuleByTechnicalId, evidenceForRule } from "./business-rules.js";
-import { defaultRuleSet } from "./rulesets.js";
+import {
+  defaultRuleSet,
+  isEnergyExemptionScope,
+  needsEnergyExemptionReview,
+  satisfiesEnergyExemption
+} from "./rulesets.js";
 import {
   applyPersonTagIds,
   applyProjectTagIds,
@@ -52,13 +77,247 @@ describe("rule condition AST", () => {
   });
 });
 
+describe("holiday calendar registry", () => {
+  it("resolves the calendar by year instead of defaulting to 2026", () => {
+    expect(holidayCalendarFor(2026)).toBe(china2026HolidayCalendar);
+    expect(availableWeeks(2026)).toHaveLength(44);
+    expect(supportedHolidayCalendarYears()).toContain(2026);
+  });
+
+  it("refuses to schedule a year with no registered calendar rather than reusing another year", () => {
+    expect(hasHolidayCalendar(2027)).toBe(false);
+    expect(() => holidayCalendarFor(2027)).toThrow(/缺少 2027 年法定节假日日历/);
+    expect(() =>
+      generateRun({ year: 2027, scope: "full_year" }, demoProjects, { now: "2026-05-29T08:00:00.000Z" })
+    ).toThrow(/缺少 2027 年法定节假日日历/);
+  });
+
+  it("uses the registered calendar for the requested year once it exists", () => {
+    const calendar2030 = registerHolidayCalendar(
+      createHolidayCalendar(2030, ["2030-01-01", "2030-02-04", "2030-02-05"], [])
+    );
+    try {
+      expect(holidayCalendarFor(2030)).toBe(calendar2030);
+      // 2030-01-01 (Tue) and the Feb dates break exactly three Monday-start weeks.
+      expect(availableWeeks(2030)).not.toContain("2029-12-31");
+      expect(availableWeeks(2030).length).toBeGreaterThan(45);
+      expect(availableWeeks(2030)).not.toContain("2030-02-04");
+    } finally {
+      unregisterHolidayCalendar(2030);
+    }
+    expect(hasHolidayCalendar(2030)).toBe(false);
+  });
+});
+
+describe("onsite weekly capacity", () => {
+  const person = (id: string, overrides: Partial<Person> = {}): Person => ({
+    id,
+    name: id,
+    baseCity: "深圳",
+    dept: "资产管理部",
+    specialTags: [],
+    longTermGroupIds: [],
+    longTermProjectIds: [],
+    isActive: true,
+    activeFrom: null,
+    activeTo: null,
+    pool: ["asset7"],
+    ...overrides
+  });
+
+  const projectsFor = (count: number): Project[] => {
+    const base = demoProjects.find((item) => item.id === "P001")!;
+    return Array.from({ length: count }, (_, index) => ({
+      ...base,
+      id: `CAP-${index + 1}`,
+      name: `容量项目${index + 1}`,
+      groupId: null,
+      groupName: null,
+      partyType: "lessee" as const,
+      customerType: "external" as const,
+      industry: "other" as const,
+      hospitalType: null,
+      isNpl: false,
+      isWarning: false,
+      isSettledThisYear: false,
+      isNewWithin1y: false,
+      lastOnsiteDate: null,
+      exposureBalance: 200_000_000,
+      exposureInit: 200_000_000,
+      onsiteMaintainerId: "cap-1",
+      offsiteMaintainerId: "cap-1",
+      onsiteMaintainerName: "cap-1",
+      offsiteMaintainerName: "cap-1",
+      // 全部锚定同一个月，逼迫排期器在同一段时间里堆叠
+      termHalf: "2026-03-15",
+      creditStart: "2026-03-15"
+    }));
+  };
+
+  it("packs two onsite checks into one person-week instead of one", () => {
+    const run = generateRun({ year: 2026, scope: "full_year" }, projectsFor(6), {
+      people: [person("cap-1")],
+      assigneePoolMode: "asset7",
+      now: "2026-05-29T08:00:00.000Z"
+    });
+    const onsite = run.tasks.filter((task) => task.checkType === "onsite" && task.isPlaced);
+    expect(onsite).toHaveLength(6);
+
+    const perWeek = new Map<string, number>();
+    for (const task of onsite) perWeek.set(task.scheduledDate!, (perWeek.get(task.scheduledDate!) ?? 0) + 1);
+    expect(Math.max(...perWeek.values())).toBe(DEFAULT_ONSITE_PER_WEEK);
+    expect(run.conflicts.filter((conflict) => conflict.kind === "H-4")).toHaveLength(0);
+    expect(run.tasks.filter((task) => task.status === "unplaceable")).toHaveLength(0);
+  });
+
+  it("flags a hard conflict only when a person-week exceeds the limit", () => {
+    const run = generateRun({ year: 2026, scope: "full_year" }, projectsFor(4), {
+      people: [person("cap-1")],
+      assigneePoolMode: "asset7",
+      now: "2026-05-29T08:00:00.000Z"
+    });
+    const onsite = run.tasks.filter((task) => task.checkType === "onsite" && task.isPlaced);
+    // 排期器自己会把 4 个任务摊成每周 2 个，本身不算冲突。
+    expect(run.conflicts.filter((conflict) => conflict.kind === "H-4")).toHaveLength(0);
+
+    const targetWeek = onsite[0]!.scheduledDate!;
+    const fromAnotherWeek = onsite.find((task) => task.scheduledDate !== targetWeek)!;
+    expect(fromAnotherWeek).toBeTruthy();
+
+    // 人工把第三个任务也挪进同一周 -> 该周 3 个，超过每周 2 个上限。
+    const moved = overrideDecision(run, fromAnotherWeek.id, "scheduledDate", targetWeek, "测试：制造超限");
+    const h4 = moved.conflicts.filter((conflict) => conflict.kind === "H-4");
+    expect(h4).toHaveLength(1);
+    expect(h4[0]!.message).toContain("超过每周 2 个上限");
+  });
+
+  it("honours a per-person override of the weekly limit", () => {
+    const run = generateRun({ year: 2026, scope: "full_year" }, projectsFor(4), {
+      people: [person("cap-1", { onsiteWeeklyLimit: 1 })],
+      assigneePoolMode: "asset7",
+      now: "2026-05-29T08:00:00.000Z"
+    });
+    const perWeek = new Map<string, number>();
+    for (const task of run.tasks.filter((item) => item.checkType === "onsite" && item.isPlaced)) {
+      perWeek.set(task.scheduledDate!, (perWeek.get(task.scheduledDate!) ?? 0) + 1);
+    }
+    expect(Math.max(...perWeek.values())).toBe(1);
+  });
+});
+
+describe("R5 energy exemption: three parallel policy groups", () => {
+  const energyBase = (overrides: Partial<Project>): Project => ({
+    ...demoProjects.find((item) => item.id === "P001")!,
+    id: "EN-1",
+    name: "能源项目",
+    groupId: null,
+    groupName: null,
+    partyType: "lessee",
+    customerType: "external",
+    industry: "energy",
+    hospitalType: null,
+    isNpl: false,
+    isWarning: false,
+    isSettledThisYear: false,
+    isNewWithin1y: false,
+    exposureBalance: 100_000_000,
+    exposureInit: 100_000_000,
+    creditStart: "2025-01-01",
+    gridConnected: true,
+    repayClean3y: true,
+    accountMonitored: false,
+    realtimeMonitored: false,
+    powerBillEvidence6m: false,
+    firstDrawdownDate: null,
+    ...overrides
+  });
+
+  const onsiteRuleOf = (project: Project) => {
+    const run = generateRun({ year: 2026, scope: "full_year" }, [project], { now: "2026-05-29T08:00:00.000Z" });
+    return run.decisionLogs.find((log) => log.step === "frequency" && log.inputs.checkType === "onsite")?.ruleHit;
+  };
+
+  it("exempts on group 1: 已并网 + 存续期超过3年 + 近三年还款正常", () => {
+    expect(onsiteRuleOf(energyBase({ firstDrawdownDate: "2021-06-01" }))).toBe("R5");
+    // 存续期不足 3 年则不适用
+    expect(onsiteRuleOf(energyBase({ firstDrawdownDate: "2024-06-01" }))).not.toBe("R5");
+  });
+
+  it("exempts on group 2: 已并网 + 实时监控 + 账户监管 + 近三年还款正常", () => {
+    expect(onsiteRuleOf(energyBase({ realtimeMonitored: true, accountMonitored: true }))).toBe("R5");
+    // 制度用「、」并列，实时监控与账户监管是并且关系，缺一不可
+    expect(onsiteRuleOf(energyBase({ realtimeMonitored: true, accountMonitored: false }))).not.toBe("R5");
+    expect(onsiteRuleOf(energyBase({ realtimeMonitored: false, accountMonitored: true }))).not.toBe("R5");
+  });
+
+  it("exempts on group 3: 已并网 + 近6个月电费凭证 + 账户监管 + 近三年还款正常", () => {
+    expect(onsiteRuleOf(energyBase({ powerBillEvidence6m: true, accountMonitored: true }))).toBe("R5");
+    expect(onsiteRuleOf(energyBase({ powerBillEvidence6m: true, accountMonitored: false }))).not.toBe("R5");
+  });
+
+  it("requires the shared prerequisites and the ≤3亿 ceiling regardless of group", () => {
+    const groupTwo = { realtimeMonitored: true, accountMonitored: true };
+    expect(onsiteRuleOf(energyBase(groupTwo))).toBe("R5");
+    expect(onsiteRuleOf(energyBase({ ...groupTwo, gridConnected: false }))).not.toBe("R5");
+    expect(onsiteRuleOf(energyBase({ ...groupTwo, repayClean3y: false }))).not.toBe("R5");
+    expect(onsiteRuleOf(energyBase({ ...groupTwo, exposureBalance: 400_000_000 }))).not.toBe("R5");
+  });
+
+  it("exempts onsite only — the offsite axis is untouched by R5", () => {
+    const project = energyBase({ realtimeMonitored: true, accountMonitored: true });
+    const run = generateRun({ year: 2026, scope: "full_year" }, [project], { now: "2026-05-29T08:00:00.000Z" });
+    expect(run.tasks.filter((task) => task.checkType === "onsite")).toHaveLength(0);
+    // 制度只写「可免除现场检查」，非现场仍按 OFF-5 每年一次。
+    expect(run.tasks.filter((task) => task.checkType === "offsite")).toHaveLength(1);
+    expect(run.decisionLogs.find((log) => log.step === "frequency" && log.inputs.checkType === "offsite")?.ruleHit).toBe("OFF-5");
+  });
+});
+
+describe("half-year plan halving", () => {
+  it("rounds a halved annual frequency up, per the asset department's reading of 第八条", () => {
+    const base = demoProjects.find((item) => item.id === "P001")!;
+    const project: Project = {
+      ...base,
+      id: "HALF-1",
+      groupId: null,
+      groupName: null,
+      partyType: "lessee",
+      customerType: "external",
+      industry: "other",
+      hospitalType: null,
+      isNpl: false,
+      isWarning: false,
+      isSettledThisYear: false,
+      isNewWithin1y: false,
+      exposureBalance: 200_000_000,
+      exposureInit: 200_000_000
+    };
+    // 全年：现场 1 次（R11）+ 非现场 1 次（OFF-5）
+    const annual = generateRun({ year: 2026, scope: "full_year" }, [project], { now: "2026-05-29T08:00:00.000Z" });
+    expect(annual.tasks.filter((task) => task.checkType === "onsite")).toHaveLength(1);
+    expect(annual.tasks.filter((task) => task.checkType === "offsite")).toHaveLength(1);
+
+    // 半年度按检查要求减半，0.5 向上取整为 1（业务确认口径）。
+    const half = generateRun({ year: 2026, scope: "h2" }, [project], { now: "2026-05-29T08:00:00.000Z" });
+    expect(half.tasks.filter((task) => task.checkType === "onsite")).toHaveLength(1);
+    expect(half.tasks.filter((task) => task.checkType === "offsite")).toHaveLength(1);
+
+    // 全年 2 次的档位减半后是 1 次。
+    const twice = generateRun({ year: 2026, scope: "h2" }, [{ ...project, exposureBalance: 420_000_000 }], {
+      now: "2026-05-29T08:00:00.000Z"
+    });
+    expect(twice.tasks.filter((task) => task.checkType === "onsite")).toHaveLength(1);
+  });
+});
+
 describe("scheduler pipeline", () => {
   it("treats small external and manual items as reminders instead of rule blockers", () => {
     const run = generateRun({ year: 2026, scope: "full_year" }, demoProjects, {
       now: "2026-05-29T08:00:00.000Z"
     });
     expect(run.audit.ruleGap).toBe(0);
-    expect(run.audit.pendingManual).toBe(3);
+    // 3 项现场待人工 + 2 项非现场待人工（内部客户和协同A的非现场由部门确认）
+    expect(run.audit.pendingManual).toBe(5);
     expect(run.audit.publishable).toBe(true);
     const published = publish(run);
     expect(published.status).toBe("published");
@@ -81,9 +340,16 @@ describe("scheduler pipeline", () => {
       now: "2026-05-29T08:00:00.000Z"
     });
     const manualProjectIds = new Set(["P006", "P007", "P003"]);
-    expect(run.tasks.filter((task) => manualProjectIds.has(task.projectId)).every((task) => task.status === "manual_needed")).toBe(true);
+    // 现场轴仍是「由部门/资产部确认」，所以这三个项目的现场任务全部是待人工。
+    expect(
+      run.tasks
+        .filter((task) => manualProjectIds.has(task.projectId) && task.checkType === "onsite")
+        .every((task) => task.status === "manual_needed")
+    ).toBe(true);
     expect(run.conflicts.some((conflict) => conflict.kind === "RULE_GAP")).toBe(false);
-    expect(run.audit.pendingManual).toBe(3);
+    // 人工配置的是现场频次，不影响非现场：外部承租人照制度每年一次非现场，正常排入。
+    expect(run.tasks.some((task) => manualProjectIds.has(task.projectId) && task.checkType === "offsite" && task.isPlaced)).toBe(true);
+    expect(run.audit.pendingManual).toBeGreaterThanOrEqual(3);
   });
 
   it("places onsite tasks on complete work weeks only", () => {
@@ -145,9 +411,18 @@ describe("scheduler pipeline", () => {
 
     expect(annual.planCycle).toBe("annual");
     expect(annual.tasks.filter((task) => task.projectId === "EXT-BIG" && task.checkType === "offsite")).toHaveLength(1);
-    expect(annual.tasks.filter((task) => task.projectId === "EXT-SMALL" && task.checkType === "offsite")).toHaveLength(0);
-    expect(annual.decisionLogs.find((log) => log.projectId === "EXT-BIG" && log.step === "frequency")?.ruleHit).toBe("R10");
-    expect(annual.decisionLogs.find((log) => log.projectId === "EXT-SMALL" && log.step === "frequency")?.ruleHit).toBe("R15");
+    // 非现场轴独立于现场轴：EXT-SMALL 的现场频次是「由资产部确认」(R15)，但它仍是外部承租人，
+    // 制度第十三条·非现场检查要求「其他类型客户每年进行一次非现场检查」，所以照样有 1 次非现场。
+    expect(annual.tasks.filter((task) => task.projectId === "EXT-SMALL" && task.checkType === "offsite")).toHaveLength(1);
+
+    const onsiteRuleOf = (projectId: string) =>
+      annual.decisionLogs.find((log) => log.projectId === projectId && log.step === "frequency" && log.inputs.checkType === "onsite")?.ruleHit;
+    const offsiteRuleOf = (projectId: string) =>
+      annual.decisionLogs.find((log) => log.projectId === projectId && log.step === "frequency" && log.inputs.checkType === "offsite")?.ruleHit;
+    expect(onsiteRuleOf("EXT-BIG")).toBe("R10");
+    expect(onsiteRuleOf("EXT-SMALL")).toBe("R15");
+    expect(offsiteRuleOf("EXT-BIG")).toBe("OFF-5");
+    expect(offsiteRuleOf("EXT-SMALL")).toBe("OFF-5");
   });
 
   it("generates q1 new project plans from credit start and remaining exposure without IN-3 exclusion", () => {
@@ -181,12 +456,21 @@ describe("scheduler pipeline", () => {
     expect(run.reviewStatus).toBe("needs_review");
     expect(run.planPeriod.windowStart).toBe("2026-01-01");
     expect(run.planPeriod.windowEnd).toBe("2026-03-31");
-    expect(run.decisionLogs.find((log) => log.projectId === "NEW-BIG" && log.step === "frequency")?.ruleHit).toBe("N1");
+    const onsiteRuleOf = (projectId: string) =>
+      run.decisionLogs.find((log) => log.projectId === projectId && log.step === "frequency" && log.inputs.checkType === "onsite")?.ruleHit;
+    expect(onsiteRuleOf("NEW-BIG")).toBe("N1");
     expect(run.tasks.filter((task) => task.projectId === "NEW-BIG" && task.checkType === "onsite")).toHaveLength(1);
-    expect(run.decisionLogs.find((log) => log.projectId === "NEW-SMALL" && log.step === "frequency")?.ruleHit).toBe("N2");
-    expect(run.tasks.filter((task) => task.projectId === "NEW-SMALL")).toHaveLength(0);
-    expect(run.decisionLogs.find((log) => log.projectId === "NEW-GROUP" && log.step === "frequency")?.ruleHit).toBe("N3");
-    expect(run.tasks.filter((task) => task.projectId === "NEW-GROUP" && task.status === "manual_needed")).toHaveLength(1);
+    expect(onsiteRuleOf("NEW-SMALL")).toBe("N2");
+    expect(run.tasks.filter((task) => task.projectId === "NEW-SMALL" && task.checkType === "onsite")).toHaveLength(0);
+    expect(onsiteRuleOf("NEW-GROUP")).toBe("N3");
+    expect(run.tasks.filter((task) => task.projectId === "NEW-GROUP" && task.checkType === "onsite" && task.status === "manual_needed")).toHaveLength(1);
+
+    // 新增项目计划只覆写现场轴。制度第八条把新增项目的下半年计划也算作检查计划，没有条文
+    // 把新增项目排除在「其他类型客户每年一次非现场」之外，所以非现场仍走通用口径。
+    expect(run.tasks.filter((task) => task.projectId === "NEW-SMALL" && task.checkType === "offsite")).toHaveLength(1);
+    expect(run.tasks.filter((task) => task.projectId === "NEW-BIG" && task.checkType === "offsite")).toHaveLength(1);
+    // 集团检查对象不做非现场（OFF-1）。
+    expect(run.tasks.filter((task) => task.projectId === "NEW-GROUP" && task.checkType === "offsite")).toHaveLength(0);
   });
 
   it("assigns new healthcare direct lease projects to Yan Hao before the Excel maintainer", () => {
@@ -303,12 +587,40 @@ describe("scheduler pipeline", () => {
     expect(assignedTask.isPlaced).toBe(true);
   });
 
+  it("reports schedule provenance in the exported workbook", () => {
+    const fixture = createAcceptanceFixture();
+    const run = generateRun({ year: 2026, scope: "full_year" }, fixture.projects, {
+      people: fixture.people,
+      assigneePoolMode: "sampleMaintainers",
+      now: "2026-05-29T08:00:00.000Z"
+    });
+    const target = run.tasks.find((task) => task.checkType === "onsite" && task.scheduledDate)!;
+    const adjusted = overrideDecision(run, target.id, "scheduledDate", "2026-08-03", "验收：人工改期");
+
+    const scheduleRows = XLSX.utils.sheet_to_json<Record<string, string>>(
+      runToWorkbook(adjusted, { projects: fixture.projects }).Sheets["正式排期"]!
+    );
+    const movedRow = scheduleRows.find((row) => row.项目编号 === target.projectId && row.开始日期 === "2026-08-03");
+    expect(movedRow?.排期来源).toBe("人工调整");
+    expect(movedRow?.待人工处理).toBe("否");
+
+    const untouchedRow = scheduleRows.find((row) => row.排期来源 === "系统生成");
+    expect(untouchedRow).toBeTruthy();
+
+    // 待人工处理 tracks outstanding work, not provenance: a system-generated task
+    // that still needs an owner must read 系统生成 + 是.
+    const pendingRow = scheduleRows.find((row) => row.待人工处理 === "是");
+    expect(pendingRow?.排期来源).toBe("系统生成");
+  });
+
   it("lets employees confirm a manual task will not be arranged this year", () => {
     const project = demoProjects.find((item) => item.id === "P007")!;
     const run = generateRun({ year: 2026, scope: "full_year" }, [project], {
       now: "2026-05-29T08:00:00.000Z"
     });
-    const task = run.tasks.find((candidate) => candidate.status === "manual_needed")!;
+    // P007 是内部客户：现场轴 R3 和非现场轴 OFF-3 各留一条待人工事项。
+    const task = run.tasks.find((candidate) => candidate.status === "manual_needed" && candidate.checkType === "onsite")!;
+    expect(run.audit.pendingManual).toBe(2);
 
     const skipped = overrideDecision(run, task.id, "manualDisposition", "skip", "发布前人工确认：本年不安排检查");
     const skippedTask = skipped.tasks.find((candidate) => candidate.id === task.id)!;
@@ -316,7 +628,7 @@ describe("scheduler pipeline", () => {
     expect(skippedTask.slotSource).toBe("manual");
     expect(skippedTask.scheduledDate).toBeNull();
     expect(skippedTask.isPlaced).toBe(false);
-    expect(skipped.audit.pendingManual).toBe(0);
+    expect(skipped.audit.pendingManual).toBe(1);
     expect(skipped.audit.onsiteTasks).toBe(0);
     expect(skipped.audit.excluded).toBe(0);
     expect(skipped.decisionLogs.at(-1)?.override?.reason).toBe("发布前人工确认：本年不安排检查");
@@ -325,7 +637,7 @@ describe("scheduler pipeline", () => {
     const reopenedTask = reopened.tasks.find((candidate) => candidate.id === task.id)!;
     expect(reopenedTask.status).toBe("manual_needed");
     expect(reopenedTask.isPlaced).toBe(false);
-    expect(reopened.audit.pendingManual).toBe(1);
+    expect(reopened.audit.pendingManual).toBe(2);
   });
 
   it("locks a run only after the latest executable task end date", () => {
@@ -485,7 +797,10 @@ describe("publish issue board", () => {
       ruleDrafts: [submittedP1]
     });
     expect(board.issues.filter((issue) => issue.kind === "rule_gap").map((issue) => issue.technicalRuleId)).toEqual([]);
-    expect(board.issues.filter((issue) => issue.kind === "manual_confirm").map((issue) => issue.technicalRuleId).sort()).toEqual(["R15", "R3", "R4"]);
+    // OFF-3/OFF-4：内部客户与协同A的非现场同样需要部门确认，是独立于现场的待办。
+    expect(board.issues.filter((issue) => issue.kind === "manual_confirm").map((issue) => issue.technicalRuleId).sort()).toEqual(
+      ["OFF-3", "OFF-4", "R15", "R3", "R4"]
+    );
   });
 });
 
@@ -852,10 +1167,20 @@ describe("rule decision drafts", () => {
     });
 
     expect(result.batch.summary.generatedDrafts).toBe(0);
-    expect(result.batch.summary.manualSuggestions).toBe(3);
-    expect(run.audit.pendingManual).toBe(3);
+    expect(result.batch.summary.manualSuggestions).toBe(5);
+    expect(run.audit.pendingManual).toBe(5);
     expect(result.drafts).toEqual([]);
-    expect(result.batch.manualSuggestions.map((item) => item.projectId).sort()).toEqual(["P003", "P006", "P007"]);
+    // P003（协同A）和 P007（内部客户）各有两条：现场轴和非现场轴都要部门确认。
+    expect(result.batch.manualSuggestions.map((item) => item.projectId).sort()).toEqual([
+      "P003",
+      "P003",
+      "P006",
+      "P007",
+      "P007"
+    ]);
+    expect(
+      result.batch.manualSuggestions.filter((item) => item.checkType === "offsite").map((item) => item.projectId).sort()
+    ).toEqual(["P003", "P007"]);
   });
 
   it("does not revive old P1 suggestion drafts under the replaced rule set", () => {
@@ -900,7 +1225,8 @@ describe("rule decision drafts", () => {
 
     const task = before.tasks[0]!;
     const after = overrideDecision(before, task.id, "checkType", "offsite", "测试：人工改为非现场");
-    expect(after.audit.offsiteTasks).toBe(1);
+    // 原本就有一次 OFF-5 非现场，人工把现场任务改成非现场后共 2 次。
+    expect(after.audit.offsiteTasks).toBe(2);
     expect(after.decisionLogs.find((log) => log.step === "frequency")?.ruleHit).toBe("R15");
     expect(after.decisionLogs.at(-1)?.step).toBe("override");
   });
@@ -977,5 +1303,61 @@ describe("business-readable decision chain", () => {
     expect(ruleGap.businessAnswer).not.toContain("P5");
     expect(ruleGap.businessAnswer).toContain("不允许正式发布");
     expect(ruleGap.trace.technicalRuleId).toBe("P5");
+  });
+});
+
+describe("R5 predicate is shared, not reimplemented", () => {
+  const energyProject = (overrides: Partial<Project>): Project => ({
+    ...demoProjects.find((item) => item.id === "P001")!,
+    id: "EN-SHARED",
+    industry: "energy",
+    exposureBalance: 100_000_000,
+    gridConnected: true,
+    repayClean3y: true,
+    accountMonitored: false,
+    realtimeMonitored: false,
+    powerBillEvidence6m: false,
+    firstDrawdownDate: null,
+    ...overrides
+  });
+
+  const hitsR5 = (project: Project) =>
+    generateRun({ year: 2026, scope: "full_year" }, [project], { now: "2026-05-29T08:00:00.000Z" }).decisionLogs.some(
+      (log) => log.step === "frequency" && log.inputs.checkType === "onsite" && log.ruleHit === "R5"
+    );
+
+  it("agrees with the rule engine on every combination it is asked about", () => {
+    const cases: Partial<Project>[] = [
+      {},
+      { realtimeMonitored: true },
+      { accountMonitored: true },
+      { realtimeMonitored: true, accountMonitored: true },
+      { powerBillEvidence6m: true, accountMonitored: true },
+      { firstDrawdownDate: "2021-06-01" },
+      { firstDrawdownDate: "2024-06-01" },
+      { realtimeMonitored: true, accountMonitored: true, gridConnected: false },
+      { realtimeMonitored: true, accountMonitored: true, repayClean3y: false },
+      { realtimeMonitored: true, accountMonitored: true, exposureBalance: 400_000_000 }
+    ];
+    for (const overrides of cases) {
+      const project = energyProject(overrides);
+      // 界面预览用的谓词必须和引擎真正命中的结果一致，否则业务看到的
+      // 「预计免现场 N 个」是假的。
+      expect(satisfiesEnergyExemption(project)).toBe(hitsR5(project));
+    }
+  });
+
+  it("asks for more data only while the outcome is still undecidable", () => {
+    // 字段还没填，判断不出来 -> 需要补录
+    expect(needsEnergyExemptionReview(energyProject({ accountMonitored: null, realtimeMonitored: null }))).toBe(true);
+    // 字段全部答完（都是「否」），结论已经确定为不豁免 -> 不必再追问
+    expect(needsEnergyExemptionReview(energyProject({}))).toBe(false);
+    // 已经满足第 2 组，同样不必再追问其余字段
+    expect(
+      needsEnergyExemptionReview(energyProject({ realtimeMonitored: true, accountMonitored: true, powerBillEvidence6m: null }))
+    ).toBe(false);
+    // 超出射程的项目不需要判断
+    expect(needsEnergyExemptionReview(energyProject({ exposureBalance: 400_000_000, accountMonitored: null }))).toBe(false);
+    expect(isEnergyExemptionScope(energyProject({ industry: "other" }))).toBe(false);
   });
 });

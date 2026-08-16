@@ -29,6 +29,11 @@ const dateBasisLabel: Record<Task["dateBasis"], string> = {
   manual_override: "人工调整"
 };
 
+const slotSourceLabel: Record<Task["slotSource"], string> = {
+  system: "系统生成",
+  manual: "人工调整"
+};
+
 const stepLabel: Record<DecisionLog["step"], string> = {
   scope: "数据准备/入池",
   frequency: "规则判断/频次",
@@ -151,6 +156,8 @@ const makeScheduleRows = (run: SchedulingRun, context: WorkbookContext): Workboo
       审核状态: reviewStatusLabel(run),
       是否当年新增: project?.creditStart?.startsWith(`${run.planPeriod.year}-`) ? "是" : "否",
       计划时剩余风险敞口: project?.exposureBalance ?? "",
+      客户名称: project?.customerName ?? project?.name ?? "",
+      融资项目名称: project?.projectName ?? "",
       归属集团: project?.groupName ?? "",
   客户类型: project ? labelMaps.customerType[project.customerType] : "",
   风险分类: project ? labelMaps.riskGrade[project.riskGrade] : "",
@@ -165,7 +172,8 @@ const makeScheduleRows = (run: SchedulingRun, context: WorkbookContext): Workboo
   任务状态: taskStatusLabel[task.status],
   排入状态: task.status === "exempted" ? "人工确认不安排" : task.isPlaced ? "已排入" : "未排入",
   时间依据: dateBasisLabel[task.dateBasis],
-  人工确认: task.slotSource === "manual" || task.status === "manual_needed" || task.status === "unplaceable" ? "是" : "否",
+  排期来源: slotSourceLabel[task.slotSource],
+  待人工处理: task.status === "manual_needed" || task.status === "unplaceable" ? "是" : "否",
   报告引用: task.reportRef ?? ""
     };
   });
@@ -302,6 +310,10 @@ const makeTraceRows = (run: SchedulingRun): WorkbookRow[] => {
 const fieldRows: WorkbookRow[] = [
   { 字段: "发布摘要", 说明: "展示年度、项目分类、任务数量、待人工和冲突数量；不作为发布审批结论。" },
   { 字段: "正式排期", 说明: "执行主表，只保留项目、检查形式、日期、负责人、状态和时间依据。" },
+  { 字段: "客户名称", 说明: "检查以客户为单位（细则第八条）。同一客户的多笔融资合并为一次检查，任务挂在代表项目上。" },
+  { 字段: "融资项目名称", 说明: "该客户名下的具体融资项目；同一客户可有多笔。" },
+  { 字段: "排期来源", 说明: "系统生成＝按规则自动排出；人工调整＝有人改过负责人、日期、检查形式或次数，详见审计留痕。" },
+  { 字段: "待人工处理", 说明: "该任务还缺负责人、开始日期或可用完整工作周，发布前需要处理。" },
   { 字段: "项目规则说明", 说明: "说明每个项目的频次来源、阻断或待人工原因。" },
   { 字段: "人员负荷", 说明: "按负责人统计年度任务和 1-12 月分布。" },
   { 字段: "异常与待人工", 说明: "集中列出待人工、未排入、冲突和建议处理动作。" },

@@ -18,6 +18,7 @@
     "**/*.ts",
     "**/*.tsx",
     "../api/src/workspace.service.ts",
+    "../api/src/routes.ts",
     ".next/types/**/*.ts"
   ],
   "references": [

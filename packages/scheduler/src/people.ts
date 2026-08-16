@@ -26,13 +26,31 @@ const person = (
   unavailableMonths: []
 });
 
+/**
+ * 资产经理名单以《3、授信后检查计划相关.xlsx》汇总表为准 —— 那是唯一明确枚举现场
+ * 维护人的材料，列了 6 人：林凡、徐珺、严浩、杨天荣、杨欣昂、姚浩。同文件说明
+ * 「现有5名资产经理，预计今年7月起有7名」，故保留两名 7 月起生效的新增经理占位。
+ *
+ * 巫俊乐在 2026 样表里有现场检查记录但不在该汇总表内，判定为业务部门维护人而非资产
+ * 经理，因此不在此名单；他仍会由 buildPeopleFromProjects 从样表维护人列生成。
+ *
+ * 「直租专员」只保留姚浩一人 —— 同文件写明「一名将主要负责直租项目检查」，而
+ * pickAssignee 用 find 取第一个匹配，配两个人会让分派结果依赖数组顺序。
+ */
 export const assetPeople: Person[] = [
-  person("asset-001", "徐珺", ["asset5", "asset7", "all26"], ["大湾区金融部客户检查"]),
+  person("asset-001", "徐珺", ["asset5", "asset7", "all26"], ["大湾区金融部客户检查"], null, [
+    // 制度未量化口径的确认人角色（细则第十三条「以资产管理部要求为准」、第十四条酌情增减）
+    "asset_management_head",
+    "asset_management_owner",
+    "report_owner",
+    "rectification_owner"
+  ]),
   person("asset-002", "姚浩", ["asset5", "asset7", "all26"], ["直租专员"]),
   person("asset-003", "杨天荣", ["asset5", "asset7", "all26"], ["北京分公司客户检查"]),
   person("asset-004", "林凡", ["asset5", "asset7", "all26"], ["问题项目专员", "上海分公司客户检查"]),
-  person("asset-005", "巫俊乐", ["asset5", "asset7", "all26"], ["直租专员", "绿色金融部客户检查"]),
+  person("asset-005", "杨欣昂", ["asset5", "asset7", "all26"], ["绿色金融部客户检查"]),
   person("asset-006", "新增经理A", ["asset7", "all26"], ["成都办事处客户检查"], "2026-07-01"),
+  // 浙江办事处在 2026 样表的业务部门取值里尚无项目，该标签暂时匹配不到任何项目。
   person("asset-007", "新增经理B", ["asset7", "all26"], ["浙江办事处客户检查"], "2026-07-01"),
   person("asset-008", "严浩", ["asset5", "asset7", "all26"], ["医院项目检查能力"])
 ];

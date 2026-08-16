@@ -3,11 +3,13 @@ import { once } from "node:events";
 import net from "node:net";
 import { setTimeout as delay } from "node:timers/promises";
 import { generateRun, importProjectsFromXlsx } from "@inspection/scheduler";
+import { resolveSampleWorkbook, sampleWorkbookCandidates } from "./sample-workbook.js";
 
 type RuntimeCheck = {
   name: string;
   ok: boolean;
   detail: string;
+  skipped?: boolean;
 };
 
 const root = process.cwd();
@@ -101,7 +103,13 @@ const run = async () => {
 
   try {
     const api = startProcess("api", "npm", ["run", "start:api"], { PORT: String(apiPort) });
-    const web = startProcess("web", "npm", ["run", "dev:web"], { PORT: String(webPort) });
+    // The web app's /api/export route fetches the workspace over HTTP. Without
+    // API_BASE_URL it falls back to localhost:4000 while the API listens on a
+    // free port, so the export check would always see 503.
+    const web = startProcess("web", "npm", ["run", "dev:web"], {
+      PORT: String(webPort),
+      API_BASE_URL: `http://127.0.0.1:${apiPort}`
+    });
     children.push(api, web);
 
     const webHome = await fetchWithRetry(`http://127.0.0.1:${webPort}/`);
@@ -285,6 +293,49 @@ const run = async () => {
       detail: `${evidence.length} citations, first=${evidence[0]?.policyCitation.citationLabel ?? "missing"}`
     });
 
+    const policyTreeResponse = await fetchWithRetry(`http://127.0.0.1:${apiPort}/rules/policy-tree`);
+    const policyTree = (await policyTreeResponse.json()) as {
+      articleNo: string;
+      axes: Array<{ checkType: string; nodes: Array<{ ruleIds: string[]; children?: unknown[] }> }>;
+    };
+    const onsiteAxis = policyTree.axes.find((axis) => axis.checkType === "onsite");
+    checks.push({
+      name: "api-policy-clause-tree",
+      ok:
+        policyTreeResponse.status === 200 &&
+        policyTree.articleNo === "第十三条" &&
+        policyTree.axes.length === 2 &&
+        // 现场轴必须是分层的：不良/非不良二分，行业专项挂在非不良的外部分支下
+        Boolean(onsiteAxis?.nodes.some((node) => Array.isArray(node.children) && node.children.length > 0)),
+      detail: `${policyTree.articleNo}, ${policyTree.axes.length} 轴, 现场顶层 ${onsiteAxis?.nodes.length ?? 0} 节点`
+    });
+
+    const availabilityResponse = await fetchWithRetry(`http://127.0.0.1:${apiPort}/rules/availability`);
+    const availability = (await availabilityResponse.json()) as {
+      checkedRules: number;
+      activeRules: number;
+      unusableRules: Array<{ ruleId: string; status: string; missingFields: string[]; constantFields: string[]; message: string }>;
+      unmatchedRules: Array<{ ruleId: string; status: string }>;
+      fieldCoverage: Array<{ field: string; rate: number; distinctValues: number }>;
+    };
+    checks.push({
+      name: "api-rule-availability",
+      ok:
+        availabilityResponse.status === 200 &&
+        availability.checkedRules > 0 &&
+        availability.activeRules > 0 &&
+        availability.fieldCoverage.length > 0 &&
+        // 不可用的规则必须说明是「字段全空」还是「字段无区分度」，且给出具体字段
+        availability.unusableRules.every(
+          (rule) =>
+            (rule.status === "missing_fields" && rule.missingFields.length > 0) ||
+            (rule.status === "constant_fields" && rule.constantFields.length > 0)
+        ) &&
+        availability.unusableRules.every((rule) => rule.message.length > 0) &&
+        availability.unmatchedRules.every((rule) => rule.status === "no_match"),
+      detail: `${availability.activeRules}/${availability.checkedRules} 可用, ${availability.unusableRules.length} 不可用(${availability.unusableRules.map((rule) => rule.ruleId).join("/") || "无"}), ${availability.unmatchedRules.length} 本期未命中`
+    });
+
     const suggestionResponse = await fetchWithRetry(`http://127.0.0.1:${apiPort}/rules/suggestions/generate`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -296,46 +347,62 @@ const run = async () => {
       manualSuggestions: Array<{ taskId: string; missingItems: string[] }>;
     };
     const afterSuggestionWorkspace = (await (await fetchWithRetry(`http://127.0.0.1:${apiPort}/workspace`)).json()) as typeof workspace;
-    const suggestedRules = new Set(suggestionBatch.ruleSuggestions.map((item) => item.technicalRuleId));
+    // The current ruleset has no submittable rule gap: P5 is a project data gap,
+    // so the generator produces manual suggestions only and zero rule drafts.
     checks.push({
       name: "api-rule-suggestions",
       ok:
-        suggestionResponse.status === 201 &&
-        suggestionBatch.summary.generatedDrafts >= 1 &&
-        suggestedRules.has("P1") &&
-        suggestionBatch.ruleSuggestions.every((item) => item.status === "draft_generated" && item.confidence > 0) &&
+        suggestionResponse.status === 200 &&
+        suggestionBatch.summary.generatedDrafts === 0 &&
+        suggestionBatch.summary.skipped === 0 &&
+        suggestionBatch.summary.manualSuggestions >= 1 &&
+        suggestionBatch.manualSuggestions.every((item) => item.taskId && item.missingItems.length > 0) &&
         suggestionBatch.manualSuggestions.length === afterSuggestionWorkspace.currentRun.audit.pendingManual &&
-        afterSuggestionWorkspace.currentRun.audit.pendingManual === workspace.currentRun.audit.pendingManual &&
-        afterSuggestionWorkspace.ruleDrafts.some((draft) => draft.technicalRuleId === "P1" && draft.suggestionMeta?.reviewStatus === "needs_review"),
+        afterSuggestionWorkspace.currentRun.audit.pendingManual === workspace.currentRun.audit.pendingManual,
       detail: `drafts=${suggestionBatch.summary.generatedDrafts}, manualSuggestions=${suggestionBatch.summary.manualSuggestions}, skipped=${suggestionBatch.summary.skipped}`
     });
 
-    const draftResponse = await fetchWithRetry(`http://127.0.0.1:${apiPort}/rules/pending-decisions/pending-P1/draft`, {
+    // P5 is the only rule whose `then` carries a gap, so it is the only rule a
+    // decision draft can actually rewrite (see applyRuleDecisionDrafts).
+    const gapRuleId = "P5";
+    const draftResponse = await fetchWithRetry(`http://127.0.0.1:${apiPort}/rules/pending-decisions/pending-${gapRuleId}/draft`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        onsite: { count: 0, period: "year" },
-        offsite: { count: 1, period: "year" },
-        businessNote: "运行验证：小额外部/协同B客户不安排现场，保留一次非现场。",
+        onsite: { count: 1, period: "year" },
+        offsite: { count: 0, period: "year" },
+        businessNote: "运行验证：集团存量数据待补齐期间，暂按每年一次现场检查试算。",
         confirmerNote: "runtime verifier"
       })
     });
     const draft = (await draftResponse.json()) as { technicalRuleId: string; status: string; onsite: { count?: number }; offsite: { count?: number } };
-    const whatIfResponse = await fetchWithRetry(`http://127.0.0.1:${apiPort}/rules/pending-decisions/pending-P1/what-if`, { method: "POST" });
+    const whatIfResponse = await fetchWithRetry(`http://127.0.0.1:${apiPort}/rules/pending-decisions/pending-${gapRuleId}/what-if`, { method: "POST" });
     const whatIf = (await whatIfResponse.json()) as { runId: string; before: { ruleGap: number }; after: { ruleGap: number }; delta: { ruleGap: number } };
-    const submitResponse = await fetchWithRetry(`http://127.0.0.1:${apiPort}/rules/pending-decisions/pending-P1/submit`, { method: "POST" });
-    const submit = (await submitResponse.json()) as { rulesetVersion: string; publishable: boolean; blockers: string[]; simulation: { after: { ruleGap: number } } };
     checks.push({
-      name: "api-rule-maintenance-actions",
+      name: "api-rule-draft-and-simulation",
       ok:
         draftResponse.status === 200 &&
         [200, 201].includes(whatIfResponse.status) &&
-        [200, 201].includes(submitResponse.status) &&
-        draft.technicalRuleId === "P1" &&
-        whatIf.after.ruleGap < whatIf.before.ruleGap &&
-        submit.rulesetVersion.includes("business-v") &&
-        submit.simulation.after.ruleGap < whatIf.before.ruleGap,
-      detail: `P1 draft ${draft.status}, whatIf=${whatIf.runId}, blockers=${submit.blockers.length}`
+        draft.technicalRuleId === gapRuleId &&
+        draft.onsite.count === 1 &&
+        whatIf.before.ruleGap > 0 &&
+        whatIf.after.ruleGap < whatIf.before.ruleGap,
+      detail: `${gapRuleId} draft ${draft.status}, whatIf=${whatIf.runId}, ruleGap ${whatIf.before.ruleGap}->${whatIf.after.ruleGap}`
+    });
+
+    // P5 is a project data gap, not a rule-coverage gap: the service must refuse
+    // to publish it as a supplementary rule and send the operator to project input.
+    const submitResponse = await fetchWithRetry(`http://127.0.0.1:${apiPort}/rules/pending-decisions/pending-${gapRuleId}/submit`, { method: "POST" });
+    // NestJS wraps the reason in `message`; the Next route handler puts it in `error`.
+    const submitBody = (await submitResponse.json()) as { error?: string; message?: string | string[] };
+    const submitReason = [submitBody.message, submitBody.error]
+      .flat()
+      .filter((part): part is string => typeof part === "string")
+      .join("；");
+    checks.push({
+      name: "api-rule-submit-rejects-data-gap",
+      ok: submitResponse.status === 400 && submitReason.includes("项目基础数据缺口"),
+      detail: `${submitResponse.status} ${submitReason || "(no error message)"}`
     });
 
     const manualTask = afterSuggestionWorkspace.currentRun.tasks.find((task) => task.status === "manual_needed" || task.status === "unplaceable");
@@ -361,8 +428,8 @@ const run = async () => {
     checks.push({
       name: "api-manual-task-override",
       ok:
-        overrideDateResponse.status === 201 &&
-        overrideAssigneeResponse.status === 201 &&
+        overrideDateResponse.status === 200 &&
+        overrideAssigneeResponse.status === 200 &&
         dateOverriddenTask?.scheduledDate === "2026-09-07" &&
         dateOverriddenTask.status === "pending" &&
         assigneeOverriddenTask?.assigneeId === assigneeId &&
@@ -371,8 +438,38 @@ const run = async () => {
       detail: `task=${manualTask.id}, pendingManual ${afterSuggestionWorkspace.currentRun.audit.pendingManual}->${assigneeOverriddenRun.audit.pendingManual}, overrides=${assigneeOverriddenRun.audit.manualOverrides}`
     });
 
+    // Production deploys apps/web only, so the Next route handler — not the Nest
+    // app — is the real API surface. Exercise it directly: task-count used to be
+    // missing there and returned 404 while working fine on the Nest side.
+    const webBackend = `http://127.0.0.1:${webPort}/api/backend`;
+    const webWorkspace = (await (await fetchWithRetry(`${webBackend}/workspace`)).json()) as typeof workspace;
+    const countableProjectId = webWorkspace.currentRun.tasks.find((task) => task.projectId)?.projectId;
+    assert(countableProjectId, "project missing for web task-count verification");
+    const onsiteBefore = webWorkspace.currentRun.tasks.filter(
+      (task) => task.projectId === countableProjectId && task.checkType === "onsite" && task.status !== "exempted"
+    ).length;
+    const taskCountResponse = await fetchWithRetry(
+      `${webBackend}/runs/${webWorkspace.currentRun.id}/projects/${countableProjectId}/task-count`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ checkType: "onsite", count: onsiteBefore + 1, reason: "运行验证：人工增加一次现场检查" })
+      }
+    );
+    const taskCountRun = (await taskCountResponse.json()) as typeof workspace.currentRun;
+    const onsiteAfter = Array.isArray(taskCountRun.tasks)
+      ? taskCountRun.tasks.filter(
+          (task) => task.projectId === countableProjectId && task.checkType === "onsite" && task.status !== "exempted"
+        ).length
+      : -1;
+    checks.push({
+      name: "web-backend-task-count",
+      ok: taskCountResponse.status === 200 && onsiteAfter === onsiteBefore + 1,
+      detail: `${taskCountResponse.status} ${countableProjectId} onsite ${onsiteBefore}->${onsiteAfter}`
+    });
+
     const ruleGapProjectId =
-      workspace.currentRun.decisionLogs.find((log) => log.step === "frequency" && log.result === "block" && log.ruleHit === "P1")?.projectId ??
+      workspace.currentRun.decisionLogs.find((log) => log.step === "frequency" && log.result === "block" && log.ruleHit === gapRuleId)?.projectId ??
       workspace.currentRun.decisionLogs.find((log) => log.step === "frequency" && log.result === "block" && log.ruleHit?.startsWith("P"))?.projectId;
     assert(ruleGapProjectId, "rule-gap project missing for decision-chain verification");
     const afterRuleSubmitWorkspace = (await (await fetchWithRetry(`http://127.0.0.1:${apiPort}/workspace`)).json()) as typeof workspace & {
@@ -388,43 +485,78 @@ const run = async () => {
       impact: string;
       trace: { technicalRuleId: string | null; rawLog: { id: string; tagSnapshot?: unknown } };
     }>;
-    const frequencyExplanation = decisionChain.find((item) => item.trace.technicalRuleId === "P1" || item.businessStepTitle === "检查频次安排");
+    const frequencyExplanation = decisionChain.find(
+      (item) => item.trace.technicalRuleId === gapRuleId || item.businessStepTitle === "现场检查频次"
+    );
+    // A rule-gap project never reaches time placement, so its chain legitimately
+    // stops early. What must hold is that it explains where it was blocked, in
+    // business language, without leaking the technical rule id.
     checks.push({
-      name: "api-decision-chain",
+      name: "api-decision-chain-blocked",
       ok:
         decisionChainResponse.status === 200 &&
-        decisionChain.length >= 5 &&
+        decisionChain.length >= 3 &&
         decisionChain.some((item) => item.trace.rawLog.tagSnapshot) &&
         decisionChain.every((item) => item.businessQuestion && item.businessAnswer && item.trace.rawLog.id) &&
         Boolean(frequencyExplanation) &&
-        !frequencyExplanation!.businessStepTitle.includes("P1") &&
-        !frequencyExplanation!.businessAnswer.includes("P1") &&
-        decisionChain.some((item) => item.businessStepTitle === "人员安排") &&
-        decisionChain.some((item) => item.businessStepTitle === "时间安排"),
-      detail: `${ruleGapProjectId}: ${decisionChain.length} business explanations, frequency=${frequencyExplanation?.businessAnswer.slice(0, 24) ?? "missing"}`
+        frequencyExplanation!.impact === "blocks_publish" &&
+        !frequencyExplanation!.businessStepTitle.includes(gapRuleId) &&
+        !frequencyExplanation!.businessAnswer.includes(gapRuleId) &&
+        !decisionChain.some((item) => item.businessStepTitle === "时间安排"),
+      detail: `${ruleGapProjectId}: ${decisionChain.length} explanations, frequency=${frequencyExplanation?.businessAnswer.slice(0, 24) ?? "missing"}`
     });
 
-    const sampleProjects = importProjectsFromXlsx("1、2026（资产部）授信检查计划（样表）.xlsx", {
-      desensitize: true,
-      year: 2026
-    });
-    const sampleRun = generateRun({ year: 2026, scope: "full_year" }, sampleProjects, {
-      assigneePoolMode: "sampleMaintainers",
-      now: "2026-05-29T08:00:00.000Z"
-    });
+    // A scheduled project must expose the full five-step chain including time placement.
+    const scheduledProjectId = decisionRun.tasks.find((task) => task.scheduledDate && task.assigneeId)?.projectId;
+    assert(scheduledProjectId, "scheduled project missing for decision-chain verification");
+    const scheduledChainResponse = await fetchWithRetry(`http://127.0.0.1:${apiPort}/runs/${decisionRun.id}/projects/${scheduledProjectId}/decision-chain`);
+    const scheduledChainPayload = await scheduledChainResponse.json();
+    const scheduledChain = (Array.isArray(scheduledChainPayload) ? scheduledChainPayload : []) as typeof decisionChain;
     checks.push({
-      name: "sample-import",
-      ok: sampleProjects.length === 304 && sampleRun.audit.hardConflicts === 0 && sampleRun.audit.ruleGap >= 0,
-      detail: `${sampleProjects.length} data rows, hardConflicts=${sampleRun.audit.hardConflicts}, ruleGap=${sampleRun.audit.ruleGap}`
+      name: "api-decision-chain-scheduled",
+      ok:
+        scheduledChainResponse.status === 200 &&
+        scheduledChain.length >= 5 &&
+        scheduledChain.every((item) => item.businessQuestion && item.businessAnswer && item.trace.rawLog.id) &&
+        scheduledChain.some((item) => item.businessStepTitle === "是否纳入检查计划") &&
+        scheduledChain.some((item) => item.businessStepTitle === "现场检查频次") &&
+        scheduledChain.some((item) => item.businessStepTitle === "非现场检查频次") &&
+        scheduledChain.some((item) => item.businessStepTitle === "人员安排") &&
+        scheduledChain.some((item) => item.businessStepTitle === "时间安排"),
+      detail: `${scheduledProjectId}: ${scheduledChain.length} explanations, steps=${[...new Set(scheduledChain.map((item) => item.businessStepTitle))].join("/")}`
     });
+
+    // The sample workbook is business data: it is gitignored and lives outside the
+    // repo, so this check is opt-in via SAMPLE_XLSX_PATH rather than a hard failure.
+    const samplePath = resolveSampleWorkbook();
+    if (!samplePath) {
+      checks.push({
+        name: "sample-import",
+        ok: true,
+        skipped: true,
+        detail: `样表不可用，设置 SAMPLE_XLSX_PATH 后可启用（已查找 ${sampleWorkbookCandidates().length} 个候选路径）`
+      });
+    } else {
+      const sampleProjects = importProjectsFromXlsx(samplePath, { desensitize: true, year: 2026 });
+      const sampleRun = generateRun({ year: 2026, scope: "full_year" }, sampleProjects, {
+        assigneePoolMode: "sampleMaintainers",
+        now: "2026-05-29T08:00:00.000Z"
+      });
+      checks.push({
+        name: "sample-import",
+        ok: sampleProjects.length === 304 && sampleRun.audit.hardConflicts === 0 && sampleRun.audit.ruleGap >= 0,
+        detail: `${sampleProjects.length} data rows, hardConflicts=${sampleRun.audit.hardConflicts}, ruleGap=${sampleRun.audit.ruleGap}`
+      });
+    }
 
     for (const check of checks) {
+      if (check.skipped) continue;
       assert(check.ok, `${check.name} failed: ${check.detail}`);
     }
 
     console.log("\nRuntime verification passed:");
     for (const check of checks) {
-      console.log(`- ${check.name}: ${check.detail}`);
+      console.log(`- ${check.name}${check.skipped ? " (skipped)" : ""}: ${check.detail}`);
     }
   } finally {
     await Promise.all(children.map(stopProcess));

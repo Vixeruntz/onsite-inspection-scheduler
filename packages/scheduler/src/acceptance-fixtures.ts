@@ -142,12 +142,13 @@ export const acceptanceProjectsRaw: Project[] = [
     expectedOnsiteCount: 0,
     expectedOffsiteCount: 1
   }),
+  // 细则第十三条（1）第 2 组：已并网 + 实时监控 + 账户监管 + 近三年还款正常。
   project("T10", "能源豁免条件齐备", {
     industry: "energy",
     exposureBalance: 88_000_000,
     gridConnected: true,
     accountMonitored: true,
-    realtimeMonitored: false,
+    realtimeMonitored: true,
     repayClean3y: true,
     expectedOnsiteCount: 0,
     expectedOffsiteCount: 1

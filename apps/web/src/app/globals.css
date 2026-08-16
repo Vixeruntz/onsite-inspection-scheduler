@@ -6523,3 +6523,74 @@ tr.selected-row td {
     grid-template-columns: 1fr;
   }
 }
+
+/* 人员维护页：专项能力按业务含义分组（业务部门归口 / 专业能力） */
+.specialty-group {
+  margin-bottom: 14px;
+}
+
+.specialty-group-heading {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-bottom: 6px;
+}
+
+.specialty-group-heading strong {
+  font-size: 13px;
+}
+
+.specialty-group-heading .muted {
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.specialty-match {
+  display: block;
+  font-size: 11px;
+  margin-top: 2px;
+}
+
+/* 规则维护页：制度条文层级树 */
+.clause-tree {
+  padding: 4px 0;
+}
+
+.clause-axis {
+  margin-bottom: 18px;
+}
+
+.clause-axis h4 {
+  margin: 0 0 4px;
+}
+
+.clause-node {
+  padding: 6px 0;
+  border-left: 2px solid rgba(148, 163, 184, 0.28);
+  padding-left: 10px;
+  margin-top: 4px;
+}
+
+.clause-node-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.clause-marker {
+  font-variant-numeric: tabular-nums;
+  opacity: 0.7;
+  min-width: 44px;
+}
+
+.clause-note {
+  font-size: 12px;
+  margin-top: 2px;
+  line-height: 1.6;
+}
+
+.clause-footnote {
+  margin-top: 12px;
+  line-height: 1.7;
+}

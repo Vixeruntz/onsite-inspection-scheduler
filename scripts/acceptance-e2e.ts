@@ -28,6 +28,7 @@ type MatrixRow = {
   projectName: string;
   scopeRule: string;
   frequencyRule: string;
+  offsiteFrequencyRule: string;
   tagCodes: string;
   onsiteTasks: number;
   offsiteTasks: number;
@@ -64,8 +65,12 @@ const assert = (condition: boolean, detail: string) => {
   if (!condition) throw new Error(detail);
 };
 
-const frequencyLog = (run: SchedulingRun, projectId: string) =>
-  run.decisionLogs.find((log) => log.projectId === projectId && log.step === "frequency");
+const frequencyLog = (run: SchedulingRun, projectId: string, checkType: "onsite" | "offsite" = "onsite") =>
+  run.decisionLogs.find(
+    (log) => log.projectId === projectId && log.step === "frequency" && log.inputs.checkType === checkType
+  );
+
+const offsiteFrequencyLog = (run: SchedulingRun, projectId: string) => frequencyLog(run, projectId, "offsite");
 
 const scopeLog = (run: SchedulingRun, projectId: string) =>
   run.decisionLogs.find((log) => log.projectId === projectId && log.step === "scope");
@@ -247,12 +252,14 @@ const main = async () => {
       tasks.find((task) => task.assigneeName)?.assigneeName ??
       "无";
     const frequencyRule = frequencyLog(run, project.id)?.ruleHit ?? "无频次任务";
+    const offsiteFrequencyRule = offsiteFrequencyLog(run, project.id)?.ruleHit ?? "无频次任务";
     const issueKind = issue?.kind ?? "none";
     return {
       projectId: project.id,
       projectName: project.name,
       scopeRule: scopeLog(run, project.id)?.ruleHit ?? "无",
       frequencyRule,
+      offsiteFrequencyRule,
       tagCodes: tagCodesFor(project.tagIds, fixture.tagLibrary).join("、"),
       onsiteTasks: countTasks(run, project.id, "onsite"),
       offsiteTasks: countTasks(run, project.id, "offsite"),
@@ -292,7 +299,7 @@ const main = async () => {
       matrix.some((row) => row.projectId === "T21" && row.frequencyRule === "R6" && row.issueKind === "none") &&
       matrix.some((row) => row.projectId === "T23" && row.frequencyRule === "R11" && row.issueKind === "none") &&
       matrix.some((row) => row.projectId === "T24" && row.frequencyRule === "P7" && row.issueKind === "manual_confirm") &&
-      matrix.some((row) => row.projectId === "T25" && row.frequencyRule === "R0" && row.onsiteTasks === 2 && row.offsiteTasks === 0),
+      matrix.some((row) => row.projectId === "T25" && row.frequencyRule === "R0" && row.onsiteTasks === 2 && row.offsiteTasks === 1),
     `${matrix.length} project rows, issues=${issueBoard.issues.length}`
   );
   assertCheck(
@@ -361,7 +368,7 @@ const main = async () => {
     checks,
     "rule-suggestions",
     suggestions.batch.summary.generatedDrafts === 0 &&
-      suggestions.batch.summary.manualSuggestions === 5 &&
+      suggestions.batch.summary.manualSuggestions === 7 &&
       suggestions.batch.summary.skipped === 0 &&
       suggestions.batch.ruleSuggestions.length === 0 &&
       suggestions.batch.manualSuggestions.some((item) => item.projectId === "T07") &&
@@ -479,7 +486,11 @@ const main = async () => {
       exportResult
     };
   });
-  const coveredRuleIds = new Set(matrix.flatMap((row) => [row.scopeRule, row.frequencyRule]).filter((ruleId) => ruleId !== "无频次任务" && ruleId !== "无"));
+  const coveredRuleIds = new Set(
+    matrix
+      .flatMap((row) => [row.scopeRule, row.frequencyRule, row.offsiteFrequencyRule])
+      .filter((ruleId): ruleId is string => Boolean(ruleId) && ruleId !== "无频次任务" && ruleId !== "无")
+  );
   const missingRuleIds = currentRuleIds().filter((ruleId) => !coveredRuleIds.has(ruleId));
   const coveredTagCodes = new Set(effectivenessRows.flatMap((row) => row.projectTags));
   const missingTagCodes = requiredTagCodes.filter((code) => !coveredTagCodes.has(code));

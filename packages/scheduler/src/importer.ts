@@ -137,11 +137,20 @@ const gridConnectedColumns = ["gridConnected", "是否并网", "是否并网/连
 const accountMonitoredColumns = ["accountMonitored", "是否账户监管", "是否纳入账户监管", "账户监管"];
 const realtimeMonitoredColumns = ["realtimeMonitored", "是否连入监控", "是否实时监控", "实时监控"];
 const repayClean3yColumns = ["repayClean3y", "近三年还款正常", "近三年无欠息逾期", "三年无欠息逾期"];
+const firstDrawdownDateColumns = ["firstDrawdownDate", "首次放款日", "首次放款日期", "第一次放款日"];
+const powerBillEvidence6mColumns = [
+  "powerBillEvidence6m",
+  "近6个月电费结算单和发票",
+  "近六个月电费结算单和发票",
+  "电费结算单和发票",
+  "电费凭证"
+];
 const lastOnsiteDateColumns = ["lastOnsiteDate", "最近现场检查日期", "上次现场检查日期", "最近一次现场检查日期"];
 const onsiteMaintainerIdColumns = ["onsiteMaintainerId", "现场维护人ID", "现场负责人ID"];
 const offsiteMaintainerIdColumns = ["offsiteMaintainerId", "非现场维护人ID", "非现场负责人ID"];
 const groupIdColumns = ["groupId", "所属集团编号", "集团编号"];
 const projectIdColumns = ["id", "ID", "项目编号", "项目ID"];
+const projectNameColumns = ["projectName", "项目名称", "融资项目名称", "合同名称"];
 const primaryResponsibleDeptColumns = ["primaryResponsibleDept", "主责部门", "检查主责", "责任分工"];
 const unavailableMonthsColumns = ["unavailableMonths", "不可排月份", "不可安排月份", "避开月份"];
 const offsiteInfoChannelColumns = ["offsiteInfoChannels", "非现场资料渠道", "资料渠道"];
@@ -184,9 +193,16 @@ export const rowToProject = (row: RawRow, index: number, options: ImportProjects
   const unavailableMonthsText = str(firstPresent(row, unavailableMonthsColumns));
   const offsiteInfoChannelText = str(firstPresent(row, offsiteInfoChannelColumns));
 
+  // 商业伙伴名称是客户名；同一客户可以有多笔融资，项目名称单独一列。
+  const realProjectName = str(firstPresent(row, projectNameColumns)) || null;
+  const displayName = options.desensitize === false ? realName : `项目${String(index).padStart(3, "0")}`;
+
   return syncProjectTags({
     id: importedId ?? `P${String(index).padStart(4, "0")}`,
-    name: options.desensitize === false ? realName : `项目${String(index).padStart(3, "0")}`,
+    name: displayName,
+    customerName: displayName,
+    projectName:
+      options.desensitize === false ? realProjectName : realProjectName ? `项目名${String(index).padStart(3, "0")}` : null,
     partyType,
     groupId: importedGroupId ?? (realGroup ? `G-${realGroup}` : null),
     groupName: options.desensitize === false ? realGroup : realGroup ? `集团${String(index).padStart(3, "0")}` : null,
@@ -206,6 +222,8 @@ export const rowToProject = (row: RawRow, index: number, options: ImportProjects
     accountMonitored: yesNoFirst(row, accountMonitoredColumns),
     realtimeMonitored: yesNoFirst(row, realtimeMonitoredColumns),
     repayClean3y: yesNoFirst(row, repayClean3yColumns),
+    firstDrawdownDate: excelDateToIso(firstPresent(row, firstDrawdownDateColumns)),
+    powerBillEvidence6m: yesNoFirst(row, powerBillEvidence6mColumns),
     isWarning: str(row["授信后检查要求"]).includes("预警"),
     isOverdue: yesNoFirst(row, overdueColumns) ?? str(row["授信后检查要求"]).includes("逾期"),
     isSettledThisYear: settled,

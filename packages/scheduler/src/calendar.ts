@@ -17,8 +17,6 @@ export const createHolidayCalendar = (
   makeUpWorkdays: new Set(makeUpWorkdays)
 });
 
-// Default calendar follows the 2026 public holiday schedule. It is configurable
-// in storage so annual updates do not require scheduler code changes.
 export const china2026HolidayCalendar = createHolidayCalendar(
   2026,
   [
@@ -62,6 +60,36 @@ export const china2026HolidayCalendar = createHolidayCalendar(
     "2026-10-10"
   ]
 );
+
+/**
+ * Holiday calendars are per-year data published annually by the State Council.
+ * Scheduling a year with no registered calendar is a data problem, not something
+ * to paper over: silently reusing another year's holidays would place onsite
+ * weeks across real holidays without any warning.
+ */
+const holidayCalendarsByYear = new Map<number, HolidayCalendar>([
+  [china2026HolidayCalendar.year, china2026HolidayCalendar]
+]);
+
+export const registerHolidayCalendar = (calendar: HolidayCalendar) => {
+  holidayCalendarsByYear.set(calendar.year, calendar);
+  return calendar;
+};
+
+export const unregisterHolidayCalendar = (year: number) => holidayCalendarsByYear.delete(year);
+
+export const supportedHolidayCalendarYears = () => [...holidayCalendarsByYear.keys()].sort((a, b) => a - b);
+
+export const hasHolidayCalendar = (year: number) => holidayCalendarsByYear.has(year);
+
+export const holidayCalendarFor = (year: number): HolidayCalendar => {
+  const calendar = holidayCalendarsByYear.get(year);
+  if (calendar) return calendar;
+  throw new Error(
+    `缺少 ${year} 年法定节假日日历，无法排期。已登记年份：${supportedHolidayCalendarYears().join("、") || "无"}。` +
+      "请先通过 registerHolidayCalendar 登记该年度的节假日和调休安排。"
+  );
+};
 
 export const addDays = (date: Date, days: number) => {
   const result = new Date(date);
@@ -108,7 +136,7 @@ export const isCompleteWorkWeek = (mondayIso: string, calendar: HolidayCalendar)
   return true;
 };
 
-export const availableWeeks = (year: number, calendar = china2026HolidayCalendar) =>
+export const availableWeeks = (year: number, calendar: HolidayCalendar = holidayCalendarFor(year)) =>
   eachMonday(year).filter((monday) => isCompleteWorkWeek(monday, calendar));
 
 export const monthOf = (isoDate: string) => parseIsoDate(isoDate).getMonth() + 1;

@@ -1,8 +1,33 @@
-import type { FieldCondition, FrequencyDecision, Project, Rule, RuleCondition, RuleSet } from "@inspection/domain";
+import type {
+  CheckType,
+  FieldCondition,
+  FrequencyAxisDecision,
+  FrequencyDecision,
+  Project,
+  Rule,
+  RuleCondition,
+  RuleSet
+} from "@inspection/domain";
 
 export type RuleEvaluationContext = Project & {
   groupMemberCount?: number | null;
   manualFrequencyRequested?: boolean;
+  /** 计划年初时的项目存续年数，翻单续做从首次放款起算（细则第十三条(1)1）。 */
+  tenureYears?: number | null;
+};
+
+/**
+ * 项目存续期（年）。制度要求翻单续做项目从**第一次放款**起算，所以优先用
+ * firstDrawdownDate；没有该字段时退回授信开始日，此时翻单项目会被低估。
+ */
+export const projectTenureYears = (project: Project, year: number): number | null => {
+  const start = project.firstDrawdownDate ?? project.creditStart;
+  if (!start) return null;
+  const startTime = new Date(start).getTime();
+  if (Number.isNaN(startTime)) return null;
+  const reference = new Date(`${year}-01-01`).getTime();
+  const years = (reference - startTime) / (365.25 * 86_400_000);
+  return Math.round(years * 100) / 100;
 };
 
 const isFieldCondition = (condition: RuleCondition): condition is FieldCondition =>
@@ -78,49 +103,54 @@ export const evaluateInScope = (ruleset: RuleSet, ctx: RuleEvaluationContext) =>
   };
 };
 
-export const evaluateFrequency = (ruleset: RuleSet, ctx: RuleEvaluationContext): FrequencyDecision => {
-  const rules = ruleset.rules.filter((rule) => rule.group === "frequency");
-  const hit = matchingRules(rules, ctx)[0];
-  if (!hit) {
-    return {
-      onsite: { special: "asset_department_decides", note: "未命中频次规则" },
-      offsite: { special: "asset_department_decides", note: "未命中频次规则" },
-      ruleId: "RULE_GAP",
-      ruleName: "待规则补全",
-      source: "规则覆盖红线",
-      status: "rule_gap"
-    };
-  }
-  if ("gap" in hit.then) {
-    return {
-      onsite: { special: "asset_department_decides", note: hit.then.reason },
-      offsite: { special: "asset_department_decides", note: hit.then.reason },
-      ruleId: hit.id,
-      ruleName: hit.name,
-      source: hit.source,
-      status: "rule_gap"
-    };
-  }
-  if (!("onsite" in hit.then)) {
-    return {
-      onsite: { special: "asset_department_decides", note: "规则结论类型错误" },
-      offsite: { special: "asset_department_decides", note: "规则结论类型错误" },
-      ruleId: hit.id,
-      ruleName: hit.name,
-      source: hit.source,
-      status: "rule_gap"
-    };
-  }
+const axisGap = (ruleId: string, ruleName: string, source: string, note: string): FrequencyAxisDecision => ({
+  value: { special: "asset_department_decides", note },
+  ruleId,
+  ruleName,
+  source,
+  status: "rule_gap"
+});
 
-  const manualNeeded = Boolean(hit.then.onsite.special || hit.then.offsite.special);
+/**
+ * Evaluates one frequency axis. `checkType` selects which of the two rule groups
+ * is consulted, so onsite and offsite frequencies are decided independently and
+ * each carries its own policy basis.
+ */
+export const evaluateFrequencyAxis = (
+  ruleset: RuleSet,
+  ctx: RuleEvaluationContext,
+  checkType: CheckType
+): FrequencyAxisDecision => {
+  const group = checkType === "onsite" ? "frequency" : "frequency_offsite";
+  const hit = matchingRules(ruleset.rules.filter((rule) => rule.group === group), ctx)[0];
+  const axisLabel = checkType === "onsite" ? "现场" : "非现场";
+
+  if (!hit) return axisGap("RULE_GAP", "待规则补全", "规则覆盖红线", `未命中${axisLabel}频次规则`);
+  if ("gap" in hit.then) return axisGap(hit.id, hit.name, hit.source, hit.then.reason);
+  if (!("onsite" in hit.then)) return axisGap(hit.id, hit.name, hit.source, "规则结论类型错误");
+
+  const value = checkType === "onsite" ? hit.then.onsite : hit.then.offsite;
   return {
-    onsite: hit.then.onsite,
-    offsite: hit.then.offsite,
+    value,
     ruleId: hit.id,
     ruleName: hit.name,
     source: hit.source,
-    status: manualNeeded ? "manual_needed" : "covered"
+    status: value.special ? "manual_needed" : "covered"
   };
+};
+
+export const evaluateFrequency = (ruleset: RuleSet, ctx: RuleEvaluationContext): FrequencyDecision => ({
+  onsite: evaluateFrequencyAxis(ruleset, ctx, "onsite"),
+  offsite: evaluateFrequencyAxis(ruleset, ctx, "offsite")
+});
+
+/** Worst status across both axes — drives the publish gate and the audit report. */
+export const frequencyDecisionStatus = (decision: FrequencyDecision) => {
+  const statuses = [decision.onsite.status, decision.offsite.status];
+  if (statuses.includes("rule_gap")) return "rule_gap" as const;
+  if (statuses.includes("manual_needed")) return "manual_needed" as const;
+  if (statuses.every((status) => status === "excluded")) return "excluded" as const;
+  return "covered" as const;
 };
 
 export const ruleToHumanText = (ruleId: string, name: string, source: string) => `${ruleId} ${name}｜${source}`;

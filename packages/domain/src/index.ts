@@ -14,7 +14,8 @@ export const RunReviewStatusSchema = z.enum(["needs_review", "reviewed"]);
 export const TaskStatusSchema = z.enum(["pending", "completed", "delayed", "exempted", "unplaceable", "manual_needed"]);
 export const DecisionStepSchema = z.enum(["scope", "frequency", "assignee", "time", "validation", "override"]);
 export const DecisionResultSchema = z.enum(["pass", "warn", "block", "excluded"]);
-export const RuleGroupSchema = z.enum(["in_scope", "frequency", "time", "assignee", "conflict"]);
+// frequency 是现场轴，frequency_offsite 是独立的非现场轴（实施细则第十三条的两个平行小节）。
+export const RuleGroupSchema = z.enum(["in_scope", "frequency", "frequency_offsite", "time", "assignee", "conflict"]);
 export const RuleStatusSchema = z.enum(["draft", "published", "archived"]);
 export const AssigneePoolModeSchema = z.enum(["sampleMaintainers", "asset5", "asset7", "all26", "businessSupport"]);
 export const PlanScopeSchema = z.enum(["full_year", "h2"]);
@@ -113,22 +114,44 @@ export const FrequencyValueSchema = z.object({
 
 export type FrequencyValue = z.infer<typeof FrequencyValueSchema>;
 
-export const FrequencyDecisionSchema = z.object({
-  onsite: FrequencyValueSchema,
-  offsite: FrequencyValueSchema,
+export const FrequencyAxisStatusSchema = z.enum(["covered", "manual_needed", "rule_gap", "excluded"]);
+
+/**
+ * 现场和非现场是两条彼此独立的频次口径（实施细则第十三条「全面检查」下的两个平行小节），
+ * 各自命中各自的规则、各自有制度依据。因此每条轴单独记录命中规则和状态，
+ * 不再由一条规则同时决定两件事。
+ */
+export const FrequencyAxisDecisionSchema = z.object({
+  value: FrequencyValueSchema,
   ruleId: z.string(),
   ruleName: z.string(),
   source: z.string(),
-  status: z.enum(["covered", "manual_needed", "rule_gap", "excluded"])
+  status: FrequencyAxisStatusSchema
 });
 
+export const FrequencyDecisionSchema = z.object({
+  onsite: FrequencyAxisDecisionSchema,
+  offsite: FrequencyAxisDecisionSchema
+});
+
+export type FrequencyAxisStatus = z.infer<typeof FrequencyAxisStatusSchema>;
+export type FrequencyAxisDecision = z.infer<typeof FrequencyAxisDecisionSchema>;
 export type FrequencyDecision = z.infer<typeof FrequencyDecisionSchema>;
 
 export const ProjectSchema = z.object({
   id: z.string(),
+  /** 展示名。历史字段，等于 customerName；新代码请优先读 customerName / projectName。 */
   name: z.string(),
+  /**
+   * 客户名称（商业伙伴名称）。制度第八条以客户为检查单位，频次按客户聚合计算，
+   * 因此这是排期的业务主键；缺失时回退到 name。
+   */
+  customerName: z.string().nullable().optional(),
+  /** 项目名称。同一客户可以有多笔融资，各自是一个项目。 */
+  projectName: z.string().nullable().optional(),
   partyType: PartyTypeSchema,
   groupId: z.string().nullable(),
+  /** 归属集团名称。 */
   groupName: z.string().nullable().optional(),
   dept: z.string(),
   riskGrade: RiskGradeSchema,
@@ -146,6 +169,10 @@ export const ProjectSchema = z.object({
   accountMonitored: z.boolean().nullable(),
   realtimeMonitored: z.boolean().nullable(),
   repayClean3y: z.boolean().nullable(),
+  /** 首次放款日：算「项目存续期超过3年」，翻单续做项目从首次放款起算（细则第十三条(1)1）。 */
+  firstDrawdownDate: z.string().nullable().optional(),
+  /** 近6个月能提供电费结算单和发票，佐证发电量无重大下降（细则第十三条(1)3）。 */
+  powerBillEvidence6m: z.boolean().nullable().optional(),
   isWarning: z.boolean(),
   isOverdue: z.boolean().optional(),
   isSettledThisYear: z.boolean(),
@@ -191,6 +218,8 @@ export const PersonSchema = z.object({
   responsibilityRoles: z.array(z.string()).optional(),
   annualOnsiteWeekCapacity: z.number().int().nonnegative().optional(),
   monthlyOnsiteLimit: z.number().int().nonnegative().optional(),
+  /** 同一周最多承接几个现场检查；缺省用 DEFAULT_ONSITE_PER_WEEK（2）。 */
+  onsiteWeeklyLimit: z.number().int().positive().optional(),
   offsiteTaskCapacity: z.number().int().nonnegative().optional(),
   unavailableMonths: z.array(z.number().int().min(1).max(12)).optional(),
   tagIds: z.array(z.string()).optional()
@@ -229,6 +258,20 @@ export type RuleThen =
   | { gap: true; reason: string }
   | { constraint: string; type: "hard" | "soft" };
 
+/**
+ * 制度未量化的口径由谁拍板。按角色绑定而不是写死人名，人员变动时只改角色映射。
+ * 依据：细则第十三条「以资产管理部要求为准」、第十四条「资产管理部负责人有权酌情增减」。
+ */
+export const ConfirmOwnerRoleSchema = z.enum(["asset_management_head", "business_department", "asset_manager"]);
+export type ConfirmOwnerRole = z.infer<typeof ConfirmOwnerRoleSchema>;
+
+export type ConfirmOwner = {
+  role: ConfirmOwnerRole;
+  roleLabel: string;
+  personId: string | null;
+  personName: string | null;
+};
+
 export type RuleImpactType =
   | "exclude"
   | "frequency"
@@ -260,6 +303,8 @@ export type Rule = {
   technicalRuleId?: string;
   tagRefs?: string[];
   impactType?: RuleImpactType;
+  /** 该规则产生的待办由哪个角色确认（制度未量化口径专用）。 */
+  confirmOwnerRole?: ConfirmOwnerRole;
   assignmentPriority?: AssignmentPriorityKey[];
   when: RuleCondition;
   then: RuleThen;
@@ -374,6 +419,8 @@ export type RuleInterpretation = {
   tagRefs: string[];
   impactType: RuleImpactType;
   assignmentPriority?: AssignmentPriorityKey[];
+  /** 制度未量化口径的待办由哪个角色确认。 */
+  confirmOwnerRole?: ConfirmOwnerRole;
 };
 
 export type BusinessRuleItem = RuleInterpretation & {
@@ -591,6 +638,8 @@ export type PublishIssue = {
   checkType: z.infer<typeof CheckTypeSchema> | null;
   field: string | null;
   affectedProjectCount: number;
+  /** 制度未量化口径的待办由谁确认；其余问题为 null。 */
+  confirmOwner: ConfirmOwner | null;
 };
 
 export type IssueBoard = {

@@ -90,7 +90,8 @@ describe("WorkspaceService energy exemption bulk update", () => {
     expect(project?.tagIds?.length).toBeGreaterThan(0);
     expect(frequencyLog?.ruleHit).toBe("R5");
     expect(tasks.filter((task) => task.checkType === "onsite")).toHaveLength(0);
-    expect(tasks.filter((task) => task.checkType === "offsite")).toHaveLength(0);
+    // 制度只写「可免除现场检查」，非现场不在豁免范围内：T27 仍按 OFF-5 每年一次。
+    expect(tasks.filter((task) => task.checkType === "offsite")).toHaveLength(1);
     expect(summary.planningYear.activeSnapshotId).toBeNull();
   });
 
@@ -118,7 +119,7 @@ describe("WorkspaceService energy exemption bulk update", () => {
         updates: { exposureBalance: 1 },
         reason: "导入后批量确认能源豁免条件"
       })
-    ).toThrow("仅允许更新能源豁免三项字段");
+    ).toThrow("仅允许更新能源豁免判断字段");
   });
 });
 
@@ -287,12 +288,43 @@ describe("WorkspaceService snapshot persistence", () => {
 });
 
 describe("Workspace snapshot admin token", () => {
+  const snapshotRequest = { url: "/admin/workspace-snapshot" };
+
   it("rejects snapshot export without the configured admin token", () => {
     process.env.WORKSPACE_ADMIN_TOKEN = "secret-token";
     const controller = new RunsController(new WorkspaceService());
 
-    expect(() => controller.workspaceSnapshot(undefined, undefined)).toThrow("工作区快照接口未授权");
-    expect(() => controller.workspaceSnapshot("Bearer wrong-token", undefined)).toThrow("工作区快照接口未授权");
-    expect(controller.workspaceSnapshot("Bearer secret-token", undefined).workspace.projects.length).toBeGreaterThan(0);
+    expect(() => controller.handleGet(snapshotRequest, undefined, undefined)).toThrow("工作区快照接口未授权");
+    expect(() => controller.handleGet(snapshotRequest, "Bearer wrong-token", undefined)).toThrow("工作区快照接口未授权");
+
+    const snapshot = controller.handleGet(snapshotRequest, "Bearer secret-token", undefined) as ReturnType<
+      WorkspaceService["workspaceSnapshot"]
+    >;
+    expect(snapshot.workspace.projects.length).toBeGreaterThan(0);
+  });
+
+  it("accepts the token from the x-workspace-admin-token header as well", () => {
+    process.env.WORKSPACE_ADMIN_TOKEN = "secret-token";
+    const controller = new RunsController(new WorkspaceService());
+
+    const snapshot = controller.handleGet(snapshotRequest, undefined, "secret-token") as ReturnType<
+      WorkspaceService["workspaceSnapshot"]
+    >;
+    expect(snapshot.workspace.projects.length).toBeGreaterThan(0);
+  });
+
+  it("serves non-admin routes through the same dispatcher without a token", () => {
+    process.env.WORKSPACE_ADMIN_TOKEN = "secret-token";
+    const controller = new RunsController(new WorkspaceService());
+
+    const summary = controller.handleGet({ url: "/workspace" }, undefined, undefined) as ReturnType<
+      WorkspaceService["summary"]
+    >;
+    expect(summary.projects.length).toBeGreaterThan(0);
+  });
+
+  it("returns 404 for unknown paths instead of silently succeeding", () => {
+    const controller = new RunsController(new WorkspaceService());
+    expect(() => controller.handleGet({ url: "/nope/nope" }, undefined, undefined)).toThrow("接口不存在");
   });
 });

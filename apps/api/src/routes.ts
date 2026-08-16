@@ -1,0 +1,307 @@
+import type {
+  AssigneePoolMode,
+  Person,
+  PlanCycle,
+  Project,
+  RuleDecisionDraft,
+  TagDefinition,
+  TagScope,
+  Task
+} from "@inspection/domain";
+import type { WorkspaceService } from "./workspace.service.js";
+
+/**
+ * Single source of truth for the workspace HTTP surface.
+ *
+ * The API is served by two hosts: the standalone NestJS app (`apps/api`, used in
+ * development and by the runtime verifier) and a Next.js route handler
+ * (`apps/web/src/app/api/backend/[...path]`, which is what production actually
+ * deploys). Both used to maintain their own hand-written route list, which drifted:
+ * `runs/:id/projects/:projectId/task-count` existed only on the Nest side, so the
+ * "adjust inspection count" action in the schedule drawer returned 404 in production.
+ *
+ * Both hosts now dispatch through this table, so a route cannot exist on one and
+ * not the other.
+ */
+
+export type RouteMethod = "GET" | "POST" | "PATCH";
+
+export type UploadedFile = {
+  originalname: string;
+  buffer: Uint8Array;
+  mimetype?: string;
+  size?: number;
+};
+
+export type RouteRequest = {
+  service: WorkspaceService;
+  params: Record<string, string>;
+  query: URLSearchParams;
+  body: unknown;
+  file?: UploadedFile;
+};
+
+export type RouteDefinition = {
+  method: RouteMethod;
+  /** Path pattern with `:name` placeholders, no leading slash. */
+  path: string;
+  /** Requires the WORKSPACE_ADMIN_TOKEN header. */
+  adminOnly?: boolean;
+  /** Consumes multipart/form-data with a `file` field. */
+  multipart?: boolean;
+  handler: (request: RouteRequest) => unknown;
+};
+
+const body = <T>(request: RouteRequest) => (request.body ?? {}) as T;
+const year = (request: RouteRequest) => Number(request.params.year);
+const param = (request: RouteRequest, name: string) => request.params[name] ?? "";
+
+type GenerateRunBody = {
+  assigneePoolMode?: AssigneePoolMode;
+  runType?: "official" | "what_if";
+  planCycle?: PlanCycle;
+};
+
+type ProjectBody = Partial<Project> & { member_count?: unknown; related_party_stock_count?: unknown };
+
+export const workspaceRoutes: RouteDefinition[] = [
+  // ---- workspace ----
+  { method: "GET", path: "workspace", handler: (r) => r.service.summary() },
+  {
+    method: "GET",
+    path: "admin/workspace-snapshot",
+    adminOnly: true,
+    handler: (r) => r.service.workspaceSnapshot()
+  },
+  {
+    method: "POST",
+    path: "admin/workspace-snapshot/restore",
+    adminOnly: true,
+    handler: (r) => r.service.restoreWorkspaceSnapshot(body<ReturnType<WorkspaceService["workspaceSnapshot"]>>(r))
+  },
+
+  // ---- tags ----
+  { method: "GET", path: "tags", handler: (r) => r.service.tags(r.query.get("scope") as TagScope | undefined) },
+  {
+    method: "GET",
+    path: "tags/taxonomy",
+    handler: (r) => r.service.tagTaxonomy(r.query.get("scope") as TagScope | undefined)
+  },
+  { method: "POST", path: "tags", handler: (r) => r.service.createTag(body<Partial<TagDefinition>>(r)) },
+  {
+    method: "PATCH",
+    path: "tags/:id",
+    handler: (r) => r.service.updateTag(param(r, "id"), body<Partial<TagDefinition>>(r))
+  },
+
+  // ---- rules ----
+  { method: "GET", path: "rules/business-ordering", handler: (r) => r.service.businessOrdering() },
+  { method: "GET", path: "rules/system-map", handler: (r) => r.service.ruleSystemMap() },
+  { method: "GET", path: "rules/pending-decisions", handler: (r) => r.service.pendingRuleDecisions() },
+  { method: "GET", path: "rules/evidence-library", handler: (r) => r.service.evidenceLibrary() },
+  { method: "GET", path: "rules/availability", handler: (r) => r.service.ruleAvailability() },
+  { method: "GET", path: "rules/policy-tree", handler: (r) => r.service.policyClauseTree() },
+  { method: "GET", path: "rules/:id/impact", handler: (r) => r.service.ruleImpact(param(r, "id")) },
+  { method: "GET", path: "rules/:id/evidence", handler: (r) => r.service.ruleEvidence(param(r, "id")) },
+  {
+    method: "PATCH",
+    path: "rules/pending-decisions/:id/draft",
+    handler: (r) => r.service.saveRuleDecisionDraft(param(r, "id"), body<Partial<RuleDecisionDraft>>(r))
+  },
+  {
+    method: "POST",
+    path: "rules/pending-decisions/:id/what-if",
+    handler: (r) => r.service.simulateRuleDecision(param(r, "id"))
+  },
+  {
+    method: "POST",
+    path: "rules/pending-decisions/:id/submit",
+    handler: (r) => r.service.submitRuleDecision(param(r, "id"))
+  },
+  {
+    method: "POST",
+    path: "rules/suggestions/generate",
+    handler: (r) => r.service.generateRuleSuggestions(body<{ scope: "current_run"; apply: true }>(r))
+  },
+
+  // ---- planning years ----
+  { method: "GET", path: "planning-years/:year/readiness", handler: (r) => r.service.readiness(year(r)) },
+  { method: "GET", path: "planning-years/:year/projects/diff", handler: (r) => r.service.projectDiff(year(r)) },
+  {
+    method: "POST",
+    path: "planning-years/:year/projects/import",
+    multipart: true,
+    handler: (r) => r.service.importProjects(year(r), r.file)
+  },
+  { method: "POST", path: "planning-years/:year/projects/freeze", handler: (r) => r.service.freezeProjects(year(r)) },
+  {
+    method: "POST",
+    path: "planning-years/:year/people/versions",
+    handler: (r) => r.service.createRosterVersion(year(r))
+  },
+  {
+    method: "POST",
+    path: "planning-years/:year/people/versions/confirm",
+    handler: (r) => r.service.confirmRosterVersion(year(r))
+  },
+  { method: "POST", path: "planning-years/:year/rulesets/copy-from", handler: (r) => r.service.copyRuleset(year(r)) },
+  {
+    method: "POST",
+    path: "planning-years/:year/rulesets/:rulesetId/publish",
+    handler: (r) => r.service.publishRuleset(year(r), param(r, "rulesetId"))
+  },
+  {
+    method: "POST",
+    path: "planning-years/:year/runs/generate",
+    handler: (r) => {
+      const input = body<GenerateRunBody>(r);
+      return r.service.generateForPlanningYear(year(r), input.assigneePoolMode, input.runType, input.planCycle);
+    }
+  },
+
+  // ---- projects ----
+  { method: "POST", path: "projects", handler: (r) => r.service.createProject(body<ProjectBody>(r)) },
+  {
+    method: "PATCH",
+    path: "projects/:id",
+    handler: (r) => r.service.updateProject(param(r, "id"), body<ProjectBody>(r))
+  },
+  {
+    method: "POST",
+    path: "projects/bulk-tags",
+    handler: (r) => r.service.bulkProjectTags(body<{ projectIds: string[]; tagIds: string[]; mode: "add" | "remove" }>(r))
+  },
+  {
+    method: "POST",
+    path: "projects/bulk-delete",
+    handler: (r) => r.service.bulkDeleteProjects(body<{ projectIds: string[] }>(r))
+  },
+  {
+    method: "POST",
+    path: "projects/bulk-update-energy-fields",
+    handler: (r) =>
+      r.service.bulkUpdateEnergyFields(body<{ projectIds: string[]; updates: Record<string, unknown>; reason?: string }>(r))
+  },
+
+  // ---- people ----
+  { method: "POST", path: "people", handler: (r) => r.service.createPerson(body<Partial<Person>>(r)) },
+  {
+    method: "PATCH",
+    path: "people/:id",
+    handler: (r) => r.service.updatePerson(param(r, "id"), body<Partial<Person>>(r))
+  },
+  {
+    method: "POST",
+    path: "people/bulk-tags",
+    handler: (r) => r.service.bulkPersonTags(body<{ personIds: string[]; tagIds: string[]; mode: "add" | "remove" }>(r))
+  },
+
+  // ---- runs ----
+  {
+    method: "GET",
+    path: "runs",
+    handler: (r) => r.service.listRuns(r.query.get("runType") as "official" | "manual_recompute" | "what_if" | undefined)
+  },
+  {
+    method: "GET",
+    path: "runs/diff",
+    handler: (r) => r.service.diff(r.query.get("from") ?? "", r.query.get("to") ?? "")
+  },
+  { method: "GET", path: "runs/:id", handler: (r) => r.service.getRun(param(r, "id")) },
+  {
+    method: "GET",
+    path: "runs/:id/projects/:projectId/decision-chain",
+    handler: (r) => r.service.decisionChain(param(r, "id"), param(r, "projectId"))
+  },
+  {
+    method: "POST",
+    path: "runs/generate",
+    handler: (r) => {
+      const input = body<GenerateRunBody>(r);
+      return r.service.generate(input.assigneePoolMode, input.runType, input.planCycle);
+    }
+  },
+  { method: "POST", path: "runs/:id/publish", handler: (r) => r.service.publishRun(param(r, "id")) },
+  { method: "POST", path: "runs/:id/archive", handler: (r) => r.service.archiveRun(param(r, "id")) },
+  {
+    method: "POST",
+    path: "runs/:id/tasks/:taskId/override",
+    handler: (r) =>
+      r.service.overrideTask(
+        param(r, "id"),
+        param(r, "taskId"),
+        body<{
+          field: "assigneeId" | "scheduledDate" | "manualDisposition" | "checkType";
+          value: string | null;
+          reason: string;
+        }>(r)
+      )
+  },
+  {
+    method: "POST",
+    path: "runs/:id/projects/:projectId/task-count",
+    handler: (r) =>
+      r.service.adjustProjectTaskCount(
+        param(r, "id"),
+        param(r, "projectId"),
+        body<{ checkType: Task["checkType"]; count: number; reason: string }>(r)
+      )
+  },
+  {
+    method: "PATCH",
+    path: "runs/:id/tasks/:taskId/status",
+    handler: (r) =>
+      r.service.updateTaskStatus(
+        param(r, "id"),
+        param(r, "taskId"),
+        body<{ status?: Task["status"]; actualCompletedAt?: string | null; reportRef?: string | null }>(r)
+      )
+  }
+];
+
+export type RouteMatch = {
+  route: RouteDefinition;
+  params: Record<string, string>;
+};
+
+const matchPattern = (pattern: string, segments: string[]) => {
+  const parts = pattern.split("/");
+  if (parts.length !== segments.length) return null;
+  const params: Record<string, string> = {};
+  for (let index = 0; index < parts.length; index += 1) {
+    const part = parts[index]!;
+    if (part.startsWith(":")) {
+      params[part.slice(1)] = decodeURIComponent(segments[index]!);
+      continue;
+    }
+    if (part !== segments[index]) return null;
+  }
+  return params;
+};
+
+/**
+ * Matches the most specific route (fewest path parameters) so that static
+ * segments always win over placeholders regardless of declaration order —
+ * `runs/diff` must not be swallowed by `runs/:id`.
+ */
+export const matchRoute = (method: string, segments: string[]): RouteMatch | null => {
+  let best: RouteMatch | null = null;
+  let bestParamCount = Number.POSITIVE_INFINITY;
+  for (const route of workspaceRoutes) {
+    if (route.method !== method) continue;
+    const params = matchPattern(route.path, segments);
+    if (!params) continue;
+    const paramCount = Object.keys(params).length;
+    if (paramCount < bestParamCount) {
+      best = { route, params };
+      bestParamCount = paramCount;
+    }
+  }
+  return best;
+};
+
+export const isAdminTokenValid = (provided: string | null | undefined) => {
+  const expected = process.env.WORKSPACE_ADMIN_TOKEN?.trim();
+  const token = provided?.replace(/^Bearer\s+/i, "").trim();
+  return Boolean(expected) && token === expected;
+};

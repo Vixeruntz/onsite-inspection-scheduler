@@ -1,10 +1,13 @@
-import type { Conflict, IssueBoard, Project, PublishIssue, PublishIssueKind, RuleDecisionDraft, SchedulingRun, Task } from "@inspection/domain";
+import type { Conflict, IssueBoard, Person, Project, PublishIssue, PublishIssueKind, RuleDecisionDraft, SchedulingRun, Task } from "@inspection/domain";
 import { businessRuleByTechnicalId } from "./business-rules.js";
+import { resolveConfirmOwner } from "./confirm-owners.js";
 
 type IssueBoardOptions = {
   run: SchedulingRun;
   projects: Project[];
   ruleDrafts?: RuleDecisionDraft[];
+  /** 用于把「制度未量化口径」的待办解析到具体确认人。 */
+  people?: Person[];
 };
 
 const issueKinds: PublishIssueKind[] = ["rule_gap", "project_data_gap", "manual_confirm", "time_conflict", "hint"];
@@ -36,7 +39,11 @@ const baseSummary = (): Record<PublishIssueKind, number> =>
 const conflictTask = (conflict: Conflict, tasks: Task[]) =>
   conflict.taskIds.map((taskId) => tasks.find((task) => task.id === taskId)).find((task): task is Task => Boolean(task));
 
-export const createIssueBoard = ({ run, projects, ruleDrafts = [] }: IssueBoardOptions): IssueBoard => {
+export const createIssueBoard = ({ run, projects, ruleDrafts = [], people = [] }: IssueBoardOptions): IssueBoard => {
+  const confirmOwnerFor = (technicalRuleId: string | null) => {
+    const role = businessRuleByTechnicalId(technicalRuleId)?.confirmOwnerRole;
+    return role ? resolveConfirmOwner(role, people) : null;
+  };
   const projectNames = projectNameLookup(projects);
   const submittedRules = new Set(ruleDrafts.filter((draft) => draft.status === "submitted").map((draft) => draft.technicalRuleId));
   const issues: PublishIssue[] = [];
@@ -71,7 +78,8 @@ export const createIssueBoard = ({ run, projects, ruleDrafts = [] }: IssueBoardO
       taskId: null,
       checkType: null,
       field: dataGapField(ruleId),
-      affectedProjectCount: projectIds.length
+      affectedProjectCount: projectIds.length,
+      confirmOwner: confirmOwnerFor(ruleId)
     });
   }
 
@@ -94,7 +102,8 @@ export const createIssueBoard = ({ run, projects, ruleDrafts = [] }: IssueBoardO
       taskId: task.id,
       checkType: task.checkType,
       field: null,
-      affectedProjectCount: 1
+      affectedProjectCount: 1,
+      confirmOwner: confirmOwnerFor(taskRuleHit)
     });
   }
 
@@ -117,7 +126,8 @@ export const createIssueBoard = ({ run, projects, ruleDrafts = [] }: IssueBoardO
       taskId: task?.id ?? null,
       checkType: task?.checkType ?? null,
       field: null,
-      affectedProjectCount: task ? 1 : 0
+      affectedProjectCount: task ? 1 : 0,
+      confirmOwner: null
     });
   }
 

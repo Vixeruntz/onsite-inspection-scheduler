@@ -1,4 +1,18 @@
-import type { Conflict, DecisionExplanation, DecisionLog, FrequencyValue, Project, RuleEvidence, Task } from "@inspection/domain";
+import type {
+  AssignmentPriorityKey,
+  Conflict,
+  DecisionExplanation,
+  DecisionLog,
+  FrequencyValue,
+  Project,
+  RuleEvidence,
+  Task
+} from "@inspection/domain";
+import {
+  assignmentChainPosition,
+  assignmentPriorityLabels,
+  explainAssignmentBasis
+} from "./assignment-explanation.js";
 import { businessRuleByTechnicalId, evidenceForRule } from "./business-rules.js";
 
 const labels = {
@@ -91,13 +105,6 @@ const dateBasisLabels: Record<Task["dateBasis"], string> = {
   manual_override: "发布前人工确认"
 };
 
-const assigneeReasons: Record<string, string> = {
-  "A-1": "沿用长期归属关系，因此优先保持负责人稳定。",
-  "A-2": "项目命中专项标签，因此优先匹配具备对应经验的人员。",
-  "A-3": "沿用样表中的维护人，便于保持项目上下文连续。",
-  "A-4": "未命中专项归属时，按人员负荷进行均衡安排。"
-};
-
 const formatCurrency = (value: number) => {
   if (Math.abs(value) >= 100_000_000) return `${(value / 100_000_000).toFixed(2)} 亿元`;
   if (Math.abs(value) >= 10_000) return `${(value / 10_000).toFixed(2)} 万元`;
@@ -174,22 +181,52 @@ const operatorMessageFor = (impact: DecisionExplanation["impact"], log: Decision
   return "无需额外处理，继续下一步判断。";
 };
 
+/**
+ * 人员匹配这一步最该说清的三件事：命中了哪种关系、在匹配链上走到第几步、
+ * 前面哪几步没匹配上。业务问「为什么不是原维护人」，答案就在「跳过」里。
+ */
+const assigneeFacts = (log: DecisionLog): DecisionExplanation["keyFacts"] => {
+  const explanation = explainAssignmentBasis(log.ruleText);
+  const priority = Array.isArray(log.inputs.priority) ? (log.inputs.priority as AssignmentPriorityKey[]) : undefined;
+  const position = assignmentChainPosition(log.ruleText, priority);
+  const facts: DecisionExplanation["keyFacts"] = [
+    { label: "匹配依据", value: explanation.title, tone: explanation.requiresManual ? "warn" : "good" }
+  ];
+  if (position) {
+    facts.push({ label: "匹配链位置", value: `第 ${position.step}/${position.totalSteps} 步` });
+    if (position.skipped.length) {
+      facts.push({
+        label: "未命中的更高优先级",
+        value: position.skipped.map((key) => assignmentPriorityLabels[key] ?? key).join("、")
+      });
+    }
+  }
+  return facts;
+};
+
 const answerFor = (log: DecisionLog, project: Project, task: Task | undefined) => {
   const businessRule = businessRuleByTechnicalId(log.ruleHit);
   if (businessRule) {
     if (log.result === "block") return `不允许正式发布：${businessRule.businessOutcome}`;
     if (log.step === "frequency") {
-      const onsite = formatFrequency(log.output.onsite as FrequencyValue | undefined);
-      const offsite = formatFrequency(log.output.offsite as FrequencyValue | undefined);
-      return `${businessRule.businessOutcome} 本项目建议为：现场${onsite}，非现场${offsite}。`;
+      const axis = log.inputs.checkType === "offsite" ? "非现场" : "现场";
+      return `${businessRule.businessOutcome} 本项目${axis}建议为：${formatFrequency(log.output.value as FrequencyValue | undefined)}。`;
     }
     return businessRule.businessOutcome;
   }
 
   if (log.step === "assignee") {
     const assigneeName = typeof log.output.assigneeName === "string" ? log.output.assigneeName : "待人工";
-    const basis = log.ruleHit ? assigneeReasons[log.ruleHit] : null;
-    return assigneeName === "待人工" ? "当前未找到可自动分派的负责人，需要人工指定。" : `建议由${assigneeName}负责。${basis ?? "系统根据人员池和项目特征给出建议。"}`;
+    // log.ruleText 保留了完整的匹配依据（如「A-1 同集团原维护人」），
+    // 而 ruleHit 只有 A-1 前缀 —— 业务要看的正是前缀之后的那部分。
+    const explanation = explainAssignmentBasis(log.ruleText);
+    const priority = Array.isArray(log.inputs.priority) ? (log.inputs.priority as AssignmentPriorityKey[]) : undefined;
+    const position = assignmentChainPosition(log.ruleText, priority);
+    const chainText = position ? `（人员匹配第 ${position.step}/${position.totalSteps} 步命中）` : "";
+    if (explanation.requiresManual || assigneeName === "待人工") {
+      return `${explanation.title}：${explanation.why}${chainText}`;
+    }
+    return `建议由${assigneeName}负责。${explanation.title}：${explanation.why}${chainText}`;
   }
 
   if (log.step === "time") return task ? formatTask(task) : log.result === "warn" ? "本步骤需要人工确定时间。" : "系统已完成时间安排。";
@@ -217,6 +254,29 @@ const systemActionFor = (log: DecisionLog, task: Task | undefined) => {
   return "系统追加人工调整记录，不覆盖原始决策。";
 };
 
+/**
+ * 频次这一步现在有两条独立的记录（现场轴、非现场轴），必须在标题和问题上区分开，
+ * 否则业务在五步依据里会看到两条一模一样的「检查频次安排」，分不清哪条对应哪种检查。
+ */
+const axisOf = (log: DecisionLog) =>
+  log.inputs.checkType === "onsite" || log.inputs.checkType === "offsite"
+    ? (log.inputs.checkType as "onsite" | "offsite")
+    : null;
+
+const stepTitleFor = (log: DecisionLog) => {
+  if (log.step !== "frequency") return stepTitles[log.step];
+  const axis = axisOf(log);
+  if (!axis) return stepTitles.frequency;
+  return axis === "onsite" ? "现场检查频次" : "非现场检查频次";
+};
+
+const stepQuestionFor = (log: DecisionLog) => {
+  if (log.step !== "frequency") return stepQuestions[log.step];
+  const axis = axisOf(log);
+  if (!axis) return stepQuestions.frequency;
+  return axis === "onsite" ? "本年度需要安排几次现场检查？" : "本年度需要安排几次非现场检查？";
+};
+
 export const createDecisionExplanations = ({ project, logs, tasks }: ExplanationInput): DecisionExplanation[] =>
   logs.map((log) => {
     const businessRule = businessRuleByTechnicalId(log.ruleHit);
@@ -229,13 +289,15 @@ export const createDecisionExplanations = ({ project, logs, tasks }: Explanation
       id: log.id,
       step: log.step,
       result: log.result,
-      businessStepTitle: stepTitles[log.step],
-      businessQuestion: stepQuestions[log.step],
+      businessStepTitle: stepTitleFor(log),
+      businessQuestion: stepQuestionFor(log),
       businessAnswer: answerFor(log, project, task),
       keyFacts:
         log.step === "scope" || log.step === "frequency"
           ? [{ label: "项目", value: project.name }, ...baseFacts]
-          : baseFacts,
+          : log.step === "assignee"
+            ? [...assigneeFacts(log), ...baseFacts]
+            : baseFacts,
       policyBasis,
       systemAction: systemActionFor(log, task),
       impact,

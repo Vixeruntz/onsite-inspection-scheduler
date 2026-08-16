@@ -2,7 +2,9 @@ import type {
   AssigneePoolMode,
   Conflict,
   DecisionLog,
+  FrequencyAxisDecision,
   FrequencyDecision,
+  FrequencyValue,
   Person,
   PlanCycle,
   PlanPeriod,
@@ -16,7 +18,8 @@ import { nanoid } from "nanoid";
 import { createAuditReport } from "./audit.js";
 import {
   availableWeeks,
-  china2026HolidayCalendar,
+  holidayCalendarFor,
+  type HolidayCalendar,
   daysApart,
   endOfFiveWorkdayWindow,
   formatIsoDate,
@@ -26,9 +29,18 @@ import {
   parseIsoDate,
   sortWeeksNearMonth
 } from "./calendar.js";
+import { buildCustomerIndex } from "./customers.js";
 import { buildGroupMemberCounts } from "./importer.js";
 import { buildPeopleFromProjects, peopleForMode, pickAssignee } from "./people.js";
-import { evaluateFrequency, evaluateInScope, ruleToHumanText, type RuleEvaluationContext } from "./rule-engine.js";
+import {
+  evaluateFrequency,
+  evaluateFrequencyAxis,
+  evaluateInScope,
+  frequencyDecisionStatus,
+  projectTenureYears,
+  ruleToHumanText,
+  type RuleEvaluationContext
+} from "./rule-engine.js";
 import { defaultRuleSet } from "./rulesets.js";
 
 export type GenerateRunOptions = {
@@ -96,7 +108,7 @@ const isOnOrAfter = (candidate: string, threshold: string) =>
 
 const twoYearDueDate = (project: Project) => (project.lastOnsiteDate ? addMonthsIso(project.lastOnsiteDate, 24) : null);
 
-const normalizeCount = (frequency: FrequencyDecision["onsite"], project: Project, period: PlanPeriod) => {
+const normalizeCount = (frequency: FrequencyValue, project: Project, period: PlanPeriod) => {
   if (frequency.special) return null;
   if (!frequency.count) return 0;
   if (frequency.period === "two_years") {
@@ -124,12 +136,19 @@ const isCreditStartInPlanCycle = (project: Project, planCycle: PlanCycle, year: 
   return planCycle === "q1_new" ? month >= 1 && month <= 3 : month >= 1 && month <= 6;
 };
 
-const newPlanFrequency = (project: Project, groupMemberCount: number | null | undefined): FrequencyDecision => {
+/**
+ * 新增项目计划只覆写「现场」轴（业务反馈 2026-07-07 的简化口径）。
+ * 非现场轴仍走制度的通用口径 —— 实施细则第八条把新增项目的下半年计划也算作检查计划，
+ * 没有任何条文把新增项目排除在「其他类型客户每年一次非现场」之外。
+ */
+const newPlanOnsiteAxis = (
+  project: Project,
+  groupMemberCount: number | null | undefined
+): FrequencyAxisDecision => {
   if (project.partyType === "group") {
     if (groupMemberCount === null || groupMemberCount === undefined) {
       return {
-        onsite: { special: "asset_department_decides", note: "集团新增项目缺少旗下存量客户数，需补充数据后确认" },
-        offsite: { count: 0, period: "year" },
+        value: { special: "asset_department_decides", note: "集团新增项目缺少旗下存量客户数，需补充数据后确认" },
         ruleId: "P5",
         ruleName: "集团新增项目存量数据待补齐",
         source: "业务反馈 2026-07-07 新增集团项目不套用简化规则",
@@ -137,8 +156,7 @@ const newPlanFrequency = (project: Project, groupMemberCount: number | null | un
       };
     }
     return {
-      onsite: { special: "asset_department_decides", note: "集团新增项目需部门确认是否检查及检查次数" },
-      offsite: { count: 0, period: "year" },
+      value: { special: "asset_department_decides", note: "集团新增项目需部门确认是否检查及检查次数" },
       ruleId: "N3",
       ruleName: "集团新增项目人工确认",
       source: "业务反馈 2026-07-07 新增集团项目不套用简化规则",
@@ -147,8 +165,7 @@ const newPlanFrequency = (project: Project, groupMemberCount: number | null | un
   }
   if (project.exposureBalance > 300_000_000) {
     return {
-      onsite: { count: 1, period: "year" },
-      offsite: { count: 0, period: "year" },
+      value: { count: 1, period: "year" },
       ruleId: "N1",
       ruleName: "新增大额项目当年现场检查",
       source: "业务反馈 2026-07-07 新增项目剩余敞口>3亿当年安排一次现场",
@@ -156,8 +173,7 @@ const newPlanFrequency = (project: Project, groupMemberCount: number | null | un
     };
   }
   return {
-    onsite: { count: 0, period: "year" },
-    offsite: { count: 0, period: "year" },
+    value: { count: 0, period: "year" },
     ruleId: "N2",
     ruleName: "新增小额项目本年不安排",
     source: "业务反馈 2026-07-07 新增项目剩余敞口≤3亿本年度不安排",
@@ -211,19 +227,31 @@ const createTask = (
   ...input
 });
 
+/**
+ * 一名检查人一周能承接几个现场检查。
+ *
+ * 制度对单次检查的工时没有任何规定；此前系统假设「一次检查独占一个完整工作周」，
+ * 而 2026 年只有 44 个可用整周，真实计划却要求主力资产经理各排 44–46 次 —— 物理上无解。
+ * 业务确认的实际作业强度是每人每周 2 个（同城/同区域项目可在一次出差里合并走访）。
+ */
+export const DEFAULT_ONSITE_PER_WEEK = 2;
+
+const onsiteWeekLimit = (person: Person | null) => person?.onsiteWeeklyLimit ?? DEFAULT_ONSITE_PER_WEEK;
+
 const placeOnsite = (
   project: Project,
   assignee: Person | null,
   targetMonth: number,
   halfReq: "H1" | "H2" | null,
   weeks: string[],
-  personWeek: Map<string, string>
+  personWeek: Map<string, number>
 ) => {
   const candidates = sortWeeksNearMonth(weeks, targetMonth);
   const dueDate = twoYearDueDate(project);
+  const limit = onsiteWeekLimit(assignee);
   for (const week of candidates) {
     if (halfReq && halfOf(week) !== halfReq) continue;
-    if (personWeek.has(weekKey(assignee?.id ?? null, week))) continue;
+    if ((personWeek.get(weekKey(assignee?.id ?? null, week)) ?? 0) >= limit) continue;
     if (dueDate && !isOnOrAfter(week, dueDate)) continue;
     return week;
   }
@@ -323,7 +351,12 @@ const offsiteGapScore = (week: string, onsiteDates: string[]) => {
   };
 };
 
-const validateTasks = (runId: string, tasks: Task[], calendar = china2026HolidayCalendar) => {
+const validateTasks = (
+  runId: string,
+  tasks: Task[],
+  calendar: HolidayCalendar,
+  onsiteWeekLimitById: Map<string, number> = new Map()
+) => {
   const conflicts: Conflict[] = [];
   const onsite = tasks.filter((task) => task.checkType === "onsite" && task.scheduledDate && task.isPlaced);
   const byPersonWeek = new Map<string, Task[]>();
@@ -347,14 +380,17 @@ const validateTasks = (runId: string, tasks: Task[], calendar = china2026Holiday
   }
 
   for (const group of byPersonWeek.values()) {
-    if (group.length <= 1) continue;
+    // 同一人一周可承接 DEFAULT_ONSITE_PER_WEEK 个现场检查（同城/同区域合并出差），
+    // 超过才算硬冲突。
+    const limit = onsiteWeekLimitById.get(group[0]!.assigneeId ?? "") ?? DEFAULT_ONSITE_PER_WEEK;
+    if (group.length <= limit) continue;
     conflicts.push({
       id: newId("conflict"),
       runId,
       taskIds: group.map((task) => task.id),
       kind: "H-4",
       severity: "hard",
-      message: `${group[0]!.assigneeName} 同周存在 ${group.length} 个现场任务`,
+      message: `${group[0]!.assigneeName} 同周存在 ${group.length} 个现场任务，超过每周 ${limit} 个上限`,
       status: "open",
       resolution: null
     });
@@ -429,7 +465,10 @@ export const generateRun = (
   const people = options.people ?? buildPeopleFromProjects(projects);
   const assigneePoolMode = options.assigneePoolMode ?? "sampleMaintainers";
   const groupCounts = buildGroupMemberCounts(projects);
-  const weeks = availableWeeks(period.year);
+  // 制度第八条：检查计划以客户为检查单位。频次在客户层面判定，任务落到代表项目上。
+  const customers = buildCustomerIndex(projects);
+  const calendar = holidayCalendarFor(period.year);
+  const weeks = availableWeeks(period.year, calendar);
   const logs: DecisionLog[] = [];
   const tasks: Task[] = [];
   const conflicts: Conflict[] = [];
@@ -438,14 +477,21 @@ export const generateRun = (
   const groupMaintainerByGroupId = buildGroupMaintainerMap(projects, people, assigneePoolMode);
 
   for (const project of projects) {
+    const customer = customers.byProjectId.get(project.id);
+    // 频次按客户判定：敞口取该客户各笔融资之和，风险分类取最差（见 customers.ts）。
+    const frequencySubject = customer?.aggregatedProject ?? project;
     const groupMemberCount =
       project.partyType === "group"
         ? project.memberCount ?? null
         : project.groupId ? groupCounts.get(project.groupId) ?? null : null;
     const ctx: RuleEvaluationContext = {
-      ...project,
+      ...frequencySubject,
+      // 身份类字段仍取本项目，只有频次相关的敞口/风险按客户聚合
+      id: project.id,
+      name: project.name,
       groupMemberCount,
-      manualFrequencyRequested: Boolean(project.manualFrequencyRequested)
+      manualFrequencyRequested: Boolean(frequencySubject.manualFrequencyRequested),
+      tenureYears: projectTenureYears(frequencySubject, period.year)
     };
 
     const inPlanCycleWindow = isCreditStartInPlanCycle(project, planCycle, period.year);
@@ -502,52 +548,61 @@ export const generateRun = (
       continue;
     }
 
-    const frequency = planCycle === "annual" ? evaluateFrequency(ruleset, ctx) : newPlanFrequency(project, groupMemberCount);
-    const frequencyResult = frequency.status === "rule_gap" ? "block" : frequency.status === "manual_needed" ? "warn" : "pass";
-    logs.push(
-      log(
-        {
-          runId,
-          projectId: project.id,
-          taskId: null,
-          step: "frequency",
-          ruleHit: frequency.ruleId,
-          ruleText: ruleToHumanText(frequency.ruleId, frequency.ruleName, frequency.source),
-          inputs: {
-            riskGrade: project.riskGrade,
-            customerType: project.customerType,
-            industry: project.industry,
-            isOverdue: project.isOverdue ?? false,
-            exposureBalance: project.exposureBalance,
-            exposureInit: project.exposureInit,
-            hospitalType: project.hospitalType,
-            groupMemberCount: ctx.groupMemberCount,
-            memberCount: project.memberCount,
-            relatedPartyStockCount: project.relatedPartyStockCount,
-            manualFrequencyRequested: project.manualFrequencyRequested ?? false,
-            projectTags: project.tagIds ?? [],
-            planCycle,
-            windowStart: runPeriod.windowStart ?? null,
-            windowEnd: runPeriod.windowEnd ?? null
-          },
-          output: {
-            onsite: frequency.onsite,
-            offsite: frequency.offsite,
-            status: frequency.status
-          },
-          result: frequencyResult,
-          reason: frequency.status === "rule_gap" ? frequency.onsite.note ?? "待规则补全" : "频次规则已覆盖",
-          override: null,
-          tagSnapshot: {
-            projectTagIds: project.tagIds ?? [],
-            ruleTagIds: ruleTagSnapshot(ruleset, frequency.ruleId)
-          }
-        },
-        now
-      )
-    );
+    const frequency: FrequencyDecision =
+      planCycle === "annual"
+        ? evaluateFrequency(ruleset, ctx)
+        : {
+            onsite: newPlanOnsiteAxis(project, groupMemberCount),
+            offsite: evaluateFrequencyAxis(ruleset, ctx, "offsite")
+          };
 
-    const assigneePriority = assignmentPriorityForRule(ruleset, frequency.ruleId);
+    // One log per axis: 现场和非现场各有独立的制度依据，合并成一条会让业务只看得到其中一条。
+    const frequencyInputs = {
+      riskGrade: project.riskGrade,
+      customerType: project.customerType,
+      partyType: project.partyType,
+      industry: project.industry,
+      isNpl: project.isNpl,
+      isOverdue: project.isOverdue ?? false,
+      exposureBalance: project.exposureBalance,
+      exposureInit: project.exposureInit,
+      hospitalType: project.hospitalType,
+      groupMemberCount: ctx.groupMemberCount,
+      memberCount: project.memberCount,
+      relatedPartyStockCount: project.relatedPartyStockCount,
+      manualFrequencyRequested: project.manualFrequencyRequested ?? false,
+      projectTags: project.tagIds ?? [],
+      planCycle,
+      windowStart: runPeriod.windowStart ?? null,
+      windowEnd: runPeriod.windowEnd ?? null
+    };
+    for (const checkType of ["onsite", "offsite"] as const) {
+      const axis = frequency[checkType];
+      logs.push(
+        log(
+          {
+            runId,
+            projectId: project.id,
+            taskId: null,
+            step: "frequency",
+            ruleHit: axis.ruleId,
+            ruleText: ruleToHumanText(axis.ruleId, axis.ruleName, axis.source),
+            inputs: { ...frequencyInputs, checkType },
+            output: { checkType, value: axis.value, status: axis.status },
+            result: axis.status === "rule_gap" ? "block" : axis.status === "manual_needed" ? "warn" : "pass",
+            reason: axis.status === "rule_gap" ? axis.value.note ?? "待规则补全" : `${checkType === "onsite" ? "现场" : "非现场"}频次规则已覆盖`,
+            override: null,
+            tagSnapshot: {
+              projectTagIds: project.tagIds ?? [],
+              ruleTagIds: ruleTagSnapshot(ruleset, axis.ruleId)
+            }
+          },
+          now
+        )
+      );
+    }
+
+    const assigneePriority = assignmentPriorityForRule(ruleset, frequency.onsite.ruleId);
     const effectiveAssigneePriority: AssignmentPriorityKey[] =
       planCycle !== "annual" && project.industry === "healthcare" && project.bizType === "direct_lease"
         ? ["healthcare_default", ...assigneePriority.filter((item) => item !== "healthcare_default")]
@@ -589,7 +644,7 @@ export const generateRun = (
           tagSnapshot: {
             projectTagIds: project.tagIds ?? [],
             personTagIds: assigneeDecision.person?.tagIds ?? [],
-            ruleTagIds: ruleTagSnapshot(ruleset, frequency.ruleId)
+            ruleTagIds: ruleTagSnapshot(ruleset, frequency.onsite.ruleId)
           }
         },
         now
@@ -605,16 +660,48 @@ export const generateRun = (
     });
   }
 
-  const personWeek = new Map<string, string>();
-  const inScopePlans = plans.filter((plan) => plan.frequency && plan.frequency.status !== "rule_gap");
+  // key -> 该人该周已排入的现场任务数
+  const personWeek = new Map<string, number>();
+  // 检查以客户为单位：同一客户的多笔融资只在代表项目上生成任务，其余项目留说明日志，
+  // 避免一个客户被排成多份检查（制度第八条）。
+  for (const plan of plans) {
+    const customer = customers.byProjectId.get(plan.project.id);
+    if (!customer || customer.projectIds.length <= 1) continue;
+    if (customer.representativeProjectId === plan.project.id) continue;
+    plan.frequency = null;
+    logs.push(
+      log(
+        {
+          runId,
+          projectId: plan.project.id,
+          taskId: null,
+          step: "frequency",
+          ruleHit: "CUST-1",
+          ruleText: "CUST-1 以客户为检查单位｜实施细则 §3 第八条 检查计划以客户（联合承租人中为主债务人）为检查单位制定",
+          inputs: {
+            customerName: customer.customerName,
+            customerProjectIds: customer.projectIds,
+            representativeProjectId: customer.representativeProjectId
+          },
+          output: { status: "covered", coveredBy: customer.representativeProjectId },
+          result: "pass",
+          reason: `本客户共有 ${customer.projectIds.length} 笔融资，检查已合并安排在项目 ${customer.representativeProjectId} 上。`,
+          override: null
+        },
+        now
+      )
+    );
+  }
+
+  const inScopePlans = plans.filter((plan) => plan.frequency && frequencyDecisionStatus(plan.frequency) !== "rule_gap");
   const sortedForOnsite = [...inScopePlans].sort((a, b) => {
-    const aCount = normalizeCount(a.frequency!.onsite, a.project, period) ?? 0;
-    const bCount = normalizeCount(b.frequency!.onsite, b.project, period) ?? 0;
+    const aCount = normalizeCount(a.frequency!.onsite.value, a.project, period) ?? 0;
+    const bCount = normalizeCount(b.frequency!.onsite.value, b.project, period) ?? 0;
     return bCount - aCount || a.project.name.localeCompare(b.project.name, "zh-CN");
   });
 
   for (const plan of sortedForOnsite) {
-    const onsiteCount = normalizeCount(plan.frequency!.onsite, plan.project, period);
+    const onsiteCount = normalizeCount(plan.frequency!.onsite.value, plan.project, period);
     if (onsiteCount === null) {
       const task = createTask(runId, plan.project, {
         checkType: "onsite",
@@ -636,7 +723,7 @@ export const generateRun = (
             projectId: plan.project.id,
             taskId: task.id,
             step: "time",
-            ruleHit: plan.frequency!.ruleId,
+            ruleHit: plan.frequency!.onsite.ruleId,
             ruleText: "按预警方案/不强制项目需人工确定时间",
             inputs: {},
             output: { status: "manual_needed" },
@@ -682,7 +769,7 @@ export const generateRun = (
               override: null,
               tagSnapshot: {
                 projectTagIds: plan.project.tagIds ?? [],
-                ruleTagIds: ruleTagSnapshot(ruleset, plan.frequency!.ruleId)
+                ruleTagIds: ruleTagSnapshot(ruleset, plan.frequency!.onsite.ruleId)
               }
             },
             now
@@ -722,7 +809,8 @@ export const generateRun = (
       tasks.push(task);
 
       if (placedWeek) {
-        personWeek.set(weekKey(plan.assignee?.id ?? null, placedWeek), plan.project.id);
+        const placedKey = weekKey(plan.assignee?.id ?? null, placedWeek);
+        personWeek.set(placedKey, (personWeek.get(placedKey) ?? 0) + 1);
         if (plan.assignee) onsiteLoad.set(plan.assignee.id, (onsiteLoad.get(plan.assignee.id) ?? 0) + 1);
       }
 
@@ -751,7 +839,47 @@ export const generateRun = (
   const monthLoad = new Map<number, number>();
 
   for (const plan of [...inScopePlans].sort((a, b) => a.project.name.localeCompare(b.project.name, "zh-CN"))) {
-    const offsiteCount = normalizeCount(plan.frequency!.offsite, plan.project, period);
+    const offsiteCount = normalizeCount(plan.frequency!.offsite.value, plan.project, period);
+    if (offsiteCount === null) {
+      // 非现场轴命中「由部门确认」（内部客户 OFF-3 / 协同A OFF-4）。制度不强制，但业务
+      // 必须表态，所以留一条待人工事项，而不是让它无声消失。
+      const task = createTask(runId, plan.project, {
+        checkType: "offsite",
+        occurrenceIndex: 1,
+        occurrenceTotal: 1,
+        assigneeId: plan.assignee?.id ?? null,
+        assigneeName: plan.assignee?.name ?? "待人工",
+        scheduledDate: null,
+        endDate: null,
+        dateBasis: "manual_needed",
+        status: "manual_needed",
+        isPlaced: false
+      });
+      tasks.push(task);
+      logs.push(
+        log(
+          {
+            runId,
+            projectId: plan.project.id,
+            taskId: task.id,
+            step: "time",
+            ruleHit: plan.frequency!.offsite.ruleId,
+            ruleText: ruleToHumanText(
+              plan.frequency!.offsite.ruleId,
+              plan.frequency!.offsite.ruleName,
+              plan.frequency!.offsite.source
+            ),
+            inputs: { checkType: "offsite" },
+            output: { status: "manual_needed" },
+            result: "warn",
+            reason: plan.frequency!.offsite.value.note ?? "非现场检查由部门确认是否安排",
+            override: null
+          },
+          now
+        )
+      );
+      continue;
+    }
     if (!offsiteCount || offsiteCount < 1) continue;
     if (plan.assigneeRequiresManual) {
       for (let index = 0; index < offsiteCount; index += 1) {
@@ -784,7 +912,7 @@ export const generateRun = (
               override: null,
               tagSnapshot: {
                 projectTagIds: plan.project.tagIds ?? [],
-                ruleTagIds: ruleTagSnapshot(ruleset, plan.frequency!.ruleId)
+                ruleTagIds: ruleTagSnapshot(ruleset, plan.frequency!.onsite.ruleId)
               }
             },
             now
@@ -862,7 +990,12 @@ export const generateRun = (
     }
   }
 
-  const validationConflicts = validateTasks(runId, tasks);
+  const validationConflicts = validateTasks(
+    runId,
+    tasks,
+    calendar,
+    new Map(people.map((person) => [person.id, onsiteWeekLimit(person)]))
+  );
   conflicts.push(...validationConflicts);
   for (const project of projects) {
     const projectConflicts = conflicts.filter((conflict) => conflict.message.includes(project.id) || conflict.taskIds.some((taskId) => tasks.find((t) => t.id === taskId)?.projectId === project.id));
@@ -986,7 +1119,7 @@ export const overrideDecision = (
     },
     now
   );
-  const conflicts = validateTasks(run.id, nextTasks);
+  const conflicts = validateTasks(run.id, nextTasks, holidayCalendarFor(run.planPeriod.year));
   const decisionLogs = [...run.decisionLogs, overrideLog];
   linkDecisionChains(decisionLogs);
   return {
@@ -1061,7 +1194,7 @@ export const adjustProjectTaskCount = (
     },
     now
   );
-  const conflicts = validateTasks(run.id, nextTasks);
+  const conflicts = validateTasks(run.id, nextTasks, holidayCalendarFor(run.planPeriod.year));
   const decisionLogs = [...run.decisionLogs, overrideLog];
   linkDecisionChains(decisionLogs);
   return {

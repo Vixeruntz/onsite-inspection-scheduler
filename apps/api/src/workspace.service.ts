@@ -25,6 +25,11 @@ import {
   businessRuleOrders,
   createRuleDecisionDraft,
   createIssueBoard,
+  createRuleAvailabilityReport,
+  isEnergyExemptionScope,
+  needsEnergyExemptionReview,
+  policyClauseTree,
+  satisfiesEnergyExemption,
   createRuleImpact,
   createRuleSystemMap,
   createTagCoverageSummary,
@@ -54,14 +59,31 @@ import {
   validateTagLibrary
 } from "@inspection/scheduler";
 
-type EnergyFieldKey = "gridConnected" | "accountMonitored" | "repayClean3y";
+/**
+ * 参与 R5 能源豁免判断的字段。细则第十三条（1）给的是三组并列条件，
+ * 实时监控和电费凭证各自属于第 2、3 组，所以不能只维护「三项」。
+ */
+type EnergyFieldKey =
+  | "gridConnected"
+  | "accountMonitored"
+  | "realtimeMonitored"
+  | "repayClean3y"
+  | "powerBillEvidence6m";
 type EnergyFieldUpdates = Partial<Record<EnergyFieldKey, boolean>>;
 
-const energyFieldKeys: EnergyFieldKey[] = ["gridConnected", "accountMonitored", "repayClean3y"];
+const energyFieldKeys: EnergyFieldKey[] = [
+  "gridConnected",
+  "accountMonitored",
+  "realtimeMonitored",
+  "repayClean3y",
+  "powerBillEvidence6m"
+];
 const energyFieldLabels: Record<EnergyFieldKey, string> = {
   gridConnected: "并网情况",
   accountMonitored: "账户监管",
-  repayClean3y: "近三年还款正常"
+  realtimeMonitored: "实时监控",
+  repayClean3y: "近三年还款正常",
+  powerBillEvidence6m: "近6个月电费结算单和发票"
 };
 
 const cloneJson = <T>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
@@ -277,21 +299,17 @@ export class WorkspaceService {
     });
   }
 
+  // R5 的判定只有 scheduler 里那一份（rulesets.ts），这里只做转发，避免口径漂移。
   private isEnergyExemptionScope(project: Project) {
-    return project.industry === "energy" && project.exposureBalance <= 300_000_000;
+    return isEnergyExemptionScope(project);
   }
 
   private needsEnergyExemptionReview(project: Project) {
-    return this.isEnergyExemptionScope(project) && energyFieldKeys.some((key) => project[key] === null);
+    return needsEnergyExemptionReview(project);
   }
 
   private satisfiesEnergyExemption(project: Project) {
-    return (
-      this.isEnergyExemptionScope(project) &&
-      project.gridConnected === true &&
-      project.repayClean3y === true &&
-      (project.accountMonitored === true || project.realtimeMonitored === true)
-    );
+    return satisfiesEnergyExemption(project);
   }
 
   private energyExemptionSummary(projects = this.workspace.projects) {
@@ -328,8 +346,10 @@ export class WorkspaceService {
       issueBoard: createIssueBoard({
         run: publishCandidateRun,
         projects: this.workspace.projects,
-        ruleDrafts: this.listRuleDrafts()
-      })
+        ruleDrafts: this.listRuleDrafts(),
+        people: this.workspace.people
+      }),
+      ruleAvailability: this.ruleAvailability()
     };
   }
 
@@ -509,6 +529,23 @@ export class WorkspaceService {
 
   pendingRuleDecisions() {
     return this.ruleSystemMap().pendingDecisions;
+  }
+
+  /**
+   * 本期导入数据能不能支撑每条规则做判断。字段缺失会让规则永远不命中，
+   * 而 ruleGap / publishable 都不会因此报警，所以必须单独暴露给业务。
+   */
+  /** 制度第十三条的条文层级树，用于在规则维护页解释频次优先级的来源。 */
+  policyClauseTree() {
+    return policyClauseTree;
+  }
+
+  ruleAvailability() {
+    return createRuleAvailabilityReport({
+      projects: this.workspace.projects,
+      run: this.publishCandidateRun(),
+      ruleset: this.publishedRuleSet
+    });
   }
 
   ruleImpact(id: string) {
@@ -818,7 +855,7 @@ export class WorkspaceService {
 
     const rawUpdates = body.updates ?? {};
     const invalidKeys = Object.keys(rawUpdates).filter((key) => !energyFieldKeys.includes(key as EnergyFieldKey));
-    if (invalidKeys.length) throw new BadRequestException(`仅允许更新能源豁免三项字段：${energyFieldKeys.map((key) => energyFieldLabels[key]).join("、")}`);
+    if (invalidKeys.length) throw new BadRequestException(`仅允许更新能源豁免判断字段：${energyFieldKeys.map((key) => energyFieldLabels[key]).join("、")}`);
 
     const updates = Object.fromEntries(
       energyFieldKeys

@@ -1,0 +1,84 @@
+{
+  "note": "现场检查排期对账基线。修改规则后请重新运行 npm run reconcile，确认每一处差值都能归因到具体规则，再用 -- --update 更新本文件。",
+  "totals": {
+    "projects": 304,
+    "engineOnsite": 343,
+    "sampleOnsite": 266,
+    "engineOffsite": 258,
+    "sampleOffsite": 253,
+    "unplaceable": 0,
+    "pendingManual": 74,
+    "ruleGap": 0,
+    "hardConflicts": 0
+  },
+  "perRule": {
+    "R10": {
+      "projects": 35,
+      "engineOnsite": 70,
+      "engineOffsite": 35
+    },
+    "R11": {
+      "projects": 82,
+      "engineOnsite": 82,
+      "engineOffsite": 82
+    },
+    "R12": {
+      "projects": 76,
+      "engineOnsite": 76,
+      "engineOffsite": 75
+    },
+    "R13": {
+      "projects": 1,
+      "engineOnsite": 2,
+      "engineOffsite": 0
+    },
+    "R15": {
+      "projects": 46,
+      "engineOnsite": 46,
+      "engineOffsite": 46
+    },
+    "R2": {
+      "projects": 4,
+      "engineOnsite": 8,
+      "engineOffsite": 0
+    },
+    "R3": {
+      "projects": 7,
+      "engineOnsite": 7,
+      "engineOffsite": 5
+    },
+    "R4": {
+      "projects": 8,
+      "engineOnsite": 8,
+      "engineOffsite": 8
+    },
+    "R6": {
+      "projects": 6,
+      "engineOnsite": 0,
+      "engineOffsite": 6
+    },
+    "R7": {
+      "projects": 1,
+      "engineOnsite": 1,
+      "engineOffsite": 1
+    },
+    "R8": {
+      "projects": 5,
+      "engineOnsite": 10,
+      "engineOffsite": 0
+    },
+    "R9": {
+      "projects": 33,
+      "engineOnsite": 33,
+      "engineOffsite": 0
+    }
+  },
+  "silentRules": [
+    "IN-2",
+    "IN-3",
+    "P7",
+    "R0",
+    "R1",
+    "R5"
+  ]
+}

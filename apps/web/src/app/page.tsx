@@ -31,6 +31,7 @@ import {
   type Task
 } from "@inspection/domain";
 import {
+  buildCustomerIndex,
   businessRuleByTechnicalId,
   businessRuleOrders as fallbackBusinessRuleOrders,
   createDecisionExplanations,
@@ -39,14 +40,20 @@ import {
   createTagCoverageSummary,
   createTagTaxonomy,
   diffRuns,
+  energyExemptionFieldLabels,
+  energyExemptionFields,
   evidenceForRule,
+  explainAssignmentBasis,
+  isEnergyExemptionScope,
+  policyClauseTree,
+  needsEnergyExemptionReview,
+  satisfiesEnergyExemption,
   evidenceLibrary as fallbackEvidenceLibrary,
-  isRunLocked,
-  latestRunEndDate,
   syncPersonTags,
   syncProjectTags,
   tagNamesByIds,
-  tagsForScope
+  tagsForScope,
+  type EnergyExemptionField
 } from "@inspection/scheduler";
 import {
   AlertTriangle,
@@ -91,111 +98,75 @@ import {
   tasksForProject,
   workspace as fallbackWorkspace
 } from "../lib/demo";
+import {
+  assignmentPriorityLabel,
+  businessFieldLabel,
+  businessRuleLabel,
+  checkTypeText,
+  formatBusinessDateTime,
+  gateTone,
+  impactTypeLabel,
+  isManualTask,
+  officialRunName,
+  poolDescriptions,
+  poolLabels,
+  poolListLabel,
+  poolOrder,
+  projectChangeStatusLabel,
+  projectChangeTypeLabel,
+  ruleSetBusinessLabel,
+  runEditState,
+  runStatusLabel,
+  scheduleDiffKindLabel,
+  taskMissingItems,
+  taskShortTitle,
+  taskStatusLabel,
+  trialStateLabel
+} from "./labels";
+import {
+  routeStateFromLocation,
+  viewFromLocation,
+  viewHref,
+  viewLabels,
+  viewOrder,
+  type PersonReadinessFilter,
+  type PersonSchedulingStatus,
+  type ProjectReadinessFilter,
+  type ProjectSchedulingStatus,
+  type RouteState,
+  type RuleUrlPanel,
+  type ScheduleFilter,
+  type ScheduleFilterState,
+  type View
+} from "./routing";
+import {
+  emptyScheduleFilterState,
+  manualAssigneeFilterValue,
+  parseRouteList,
+  sameScheduleFilterState,
+  scheduleFilterHasValue,
+  scheduleFilterRouteParams,
+  scheduleFilterStateFromRoute,
+  toggleStringValue
+} from "./schedule-filters";
 
-type View = "readiness" | "projectInput" | "peopleInput" | "rulesInput" | "schedule" | "tasks" | "export" | "archive";
-type RuleUrlPanel = "draft" | "impact" | "evidence" | "simulation";
+// 规则操作面板的本地状态：URL 里只有四种面板，"submit" 是提交中的过渡态。
 type RuleActionPanelMode = RuleUrlPanel | "submit";
-type ScheduleFilter = "manual" | "issues" | null;
-type ScheduleFilterState = {
-  assignees: string[];
-  personTypes: string[];
-  customerTypes: Project["customerType"][];
-  bizTypes: Project["bizType"][];
-  checkTypes: Task["checkType"][];
-};
-type RouteState = {
-  rule?: string;
-  panel?: RuleUrlPanel;
-  filter?: ScheduleFilter;
-  project?: string;
-  task?: string;
-  field?: string;
-  section?: string;
-  projectStatus?: ProjectReadinessFilter;
-  personStatus?: PersonReadinessFilter;
-  person?: string;
-  run?: string;
-  assignee?: string;
-  personType?: string;
-  customerType?: string;
-  bizType?: string;
-  checkType?: string;
+
+const navIcons: Record<View, React.ComponentType<{ size?: number }>> = {
+  readiness: ListChecks,
+  projectInput: FileSpreadsheet,
+  peopleInput: UserCog,
+  rulesInput: Settings2,
+  schedule: Table2,
+  tasks: ClipboardCheck,
+  export: Download,
+  archive: Archive
 };
 
-const navItems: Array<{ id: View; label: string; icon: React.ComponentType<{ size?: number }> }> = [
-  { id: "readiness", label: "首页", icon: ListChecks },
-  { id: "projectInput", label: "项目维护", icon: FileSpreadsheet },
-  { id: "peopleInput", label: "人员维护", icon: UserCog },
-  { id: "rulesInput", label: "规则维护", icon: Settings2 },
-  { id: "schedule", label: "排期方案", icon: Table2 },
-  { id: "tasks", label: "执行追踪", icon: ClipboardCheck },
-  { id: "export", label: "导出中心", icon: Download },
-  { id: "archive", label: "归档", icon: Archive }
-];
-
-const viewIds = new Set<View>(navItems.map((item) => item.id));
-
-const rulePanelIds = new Set<RuleUrlPanel>(["draft", "impact", "evidence", "simulation"]);
-const scheduleFilterIds = new Set<Exclude<ScheduleFilter, null>>(["manual", "issues"]);
-const projectStatusIds = new Set<ProjectReadinessFilter>(["all", "ready", "excluded", "missing_fields"]);
-const personStatusIds = new Set<PersonReadinessFilter>(["all", "ready", "needs_capability", "missing_fields", "inactive"]);
-
-const viewHref = (view: View, params: RouteState = {}) => {
-  const search = new URLSearchParams();
-  if (view !== "readiness") search.set("view", view);
-  if (params.rule) search.set("rule", params.rule);
-  if (params.panel) search.set("panel", params.panel);
-  if (params.filter) search.set("filter", params.filter);
-  if (params.project) search.set("project", params.project);
-  if (params.task) search.set("task", params.task);
-  if (params.field) search.set("field", params.field);
-  if (params.section) search.set("section", params.section);
-  if (params.projectStatus) search.set("projectStatus", params.projectStatus);
-  if (params.personStatus) search.set("personStatus", params.personStatus);
-  if (params.person) search.set("person", params.person);
-  if (params.run) search.set("run", params.run);
-  if (params.assignee) search.set("assignee", params.assignee);
-  if (params.personType) search.set("personType", params.personType);
-  if (params.customerType) search.set("customerType", params.customerType);
-  if (params.bizType) search.set("bizType", params.bizType);
-  if (params.checkType) search.set("checkType", params.checkType);
-  const query = search.toString();
-  return query ? `/?${query}` : "/";
-};
-
-const viewFromLocation = () => {
-  if (typeof window === "undefined") return "readiness";
-  const url = new URL(window.location.href);
-  const rawView = url.searchParams.get("view") ?? url.hash.replace(/^#/, "");
-  return viewIds.has(rawView as View) ? rawView as View : "readiness";
-};
-
-const routeStateFromLocation = (): RouteState => {
-  if (typeof window === "undefined") return {};
-  const url = new URL(window.location.href);
-  const rawPanel = url.searchParams.get("panel");
-  const rawFilter = url.searchParams.get("filter");
-  const rawProjectStatus = url.searchParams.get("projectStatus");
-  const rawPersonStatus = url.searchParams.get("personStatus");
-  return {
-    rule: url.searchParams.get("rule") ?? undefined,
-    panel: rulePanelIds.has(rawPanel as RuleUrlPanel) ? rawPanel as RuleUrlPanel : undefined,
-    filter: scheduleFilterIds.has(rawFilter as Exclude<ScheduleFilter, null>) ? rawFilter as Exclude<ScheduleFilter, null> : null,
-    project: url.searchParams.get("project") ?? undefined,
-    task: url.searchParams.get("task") ?? undefined,
-    field: url.searchParams.get("field") ?? undefined,
-    section: url.searchParams.get("section") ?? undefined,
-    projectStatus: projectStatusIds.has(rawProjectStatus as ProjectReadinessFilter) ? rawProjectStatus as ProjectReadinessFilter : undefined,
-    personStatus: personStatusIds.has(rawPersonStatus as PersonReadinessFilter) ? rawPersonStatus as PersonReadinessFilter : undefined,
-    person: url.searchParams.get("person") ?? undefined,
-    run: url.searchParams.get("run") ?? undefined,
-    assignee: url.searchParams.get("assignee") ?? undefined,
-    personType: url.searchParams.get("personType") ?? undefined,
-    customerType: url.searchParams.get("customerType") ?? undefined,
-    bizType: url.searchParams.get("bizType") ?? undefined,
-    checkType: url.searchParams.get("checkType") ?? undefined
-  };
-};
+const navItems: Array<{ id: View; label: string; icon: React.ComponentType<{ size?: number }> }> = viewOrder.map(
+  (id) => ({ id, label: viewLabels[id], icon: navIcons[id] })
+);
 
 function ViewAction({
   view,
@@ -485,13 +456,6 @@ const statusIcon = {
   excluded: Lock
 } as const;
 
-const gateTone = {
-  ready: "pass",
-  needs_attention: "warn",
-  blocked: "block",
-  not_started: "warn"
-} as const;
-
 const useWorkspaceSummary = () => {
   const [data, setData] = useState<WorkspaceSummary>(fallbackSummary);
   const [loading, setLoading] = useState(true);
@@ -618,120 +582,6 @@ const relationStatusLabel: Record<TagCoverageSummary["relationPairs"][number]["s
   missing: "缺失"
 };
 
-const taskStatusLabel: Record<Task["status"], string> = {
-  pending: "已排期",
-  completed: "已完成",
-  delayed: "已延期",
-  exempted: "人工确认不安排",
-  unplaceable: "需人工改期",
-  manual_needed: "待人工确认"
-};
-
-const runStatusLabel: Record<SchedulingRun["status"], string> = {
-  draft: "草案待确认",
-  published: "已正式发布",
-  archived: "历史方案",
-  abandoned: "已作废"
-};
-
-const formatBusinessDateTime = (value: string) => value.slice(0, 16).replace("T", " ");
-
-const officialRunName = (run: SchedulingRun, index: number) =>
-  `${run.planPeriod.year} 年正式排期 ${String(index + 1).padStart(2, "0")}`;
-
-const runEditState = (run: SchedulingRun) => {
-  const latestEndDate = latestRunEndDate(run);
-  const locked = isRunLocked(run);
-  return {
-    latestEndDate,
-    locked,
-    editable: !locked,
-    reason: locked ? `已超过最晚计划结束日${latestEndDate ? ` ${latestEndDate}` : ""}，排期已锁定` : "未超过最晚计划结束日，仍可编辑"
-  };
-};
-
-const ruleSetBusinessLabel = (version?: string | null) =>
-  version?.includes("+business-v") ? "已补充业务口径" : "基础业务口径";
-
-const trialStateLabel = (runId?: string | null) => runId ? "已完成试算" : "待试算";
-
-const businessFieldLabel = (field?: string | null) => {
-  const labels: Record<string, string> = {
-    customerType: "客户类型",
-    riskGrade: "风险分类",
-    industry: "行业",
-    bizType: "业务类型",
-    exposureBalance: "剩余风险敞口",
-    exposureInit: "初始风险敞口",
-    groupId: "归属集团编号",
-    groupName: "归属集团名称",
-    partyType: "检查对象",
-    onsiteMaintainerId: "现场维护人",
-    offsiteMaintainerId: "非现场维护人",
-    memberCount: "集团旗下存量客户数",
-    relatedPartyStockCount: "旗下存量客户数",
-    tagIds: "标签"
-  };
-  return field ? labels[field] ?? field : "整行";
-};
-
-const projectChangeStatusLabel = (status: string) => {
-  const labels: Record<string, string> = {
-    in_pool: "已纳入项目池",
-    pending_review: "待确认",
-    confirmed: "已确认",
-    ignored: "不纳入"
-  };
-  return labels[status] ?? status;
-};
-
-const projectChangeTypeLabel = (type: string) => {
-  const labels: Record<string, string> = {
-    added: "新增",
-    changed: "变更",
-    removed: "移出",
-    unchanged: "无变化"
-  };
-  return labels[type] ?? "其他变化";
-};
-
-const poolListLabel = (pool: AssigneePoolMode[]) => pool.map((mode) => poolLabels[mode]).join(" / ");
-
-const businessRuleLabel = (ruleId?: string | null) => {
-  if (!ruleId || ruleId === "RULE_GAP") return "检查口径待补全";
-  if (ruleId === "override") return "人工调整";
-  return businessRuleByTechnicalId(ruleId)?.businessTitle ?? "业务规则";
-};
-
-const scheduleDiffKindLabel = (kind: string) => {
-  const labels: Record<string, string> = {
-    status: "项目状态变化",
-    frequency: "检查频次变化",
-    assignee: "负责人变化",
-    time: "检查时间变化",
-    new_in_scope: "新增纳入检查",
-    removed: "不再纳入检查"
-  };
-  return labels[kind] ?? "安排变化";
-};
-
-const impactTypeLabel: Record<NonNullable<BusinessRuleItem["impactType"]>, string> = {
-  exclude: "影响免检/入池",
-  frequency: "影响检查频次",
-  method_manual: "影响检查形式/人工",
-  assignee_policy: "影响分配人",
-  time_constraint: "影响时间约束",
-  publish_block: "影响正式方案"
-};
-
-const assignmentPriorityLabel: Record<string, string> = {
-  ownership_project: "长期负责项目",
-  ownership_group: "长期负责集团",
-  capability: "专项能力",
-  maintainer: "历史维护人",
-  load_balance: "负荷均衡"
-};
-
 function StatusDot({ result }: { result: DecisionResult }) {
   const Icon = statusIcon[result];
   return (
@@ -800,24 +650,6 @@ function AuditStrip({ run, onNavigate }: { run: SchedulingRun; onNavigate: (view
   );
 }
 
-const poolLabels: Record<AssigneePoolMode, string> = {
-  asset5: "核心检查人员池",
-  asset7: "资产管理部主责池",
-  sampleMaintainers: "样表回归池",
-  all26: "全员容量评估池",
-  businessSupport: "业务部门协同池"
-};
-
-const poolDescriptions: Record<AssigneePoolMode, string> = {
-  asset7: "正式排期默认场景，承接资产管理部主责范围内检查。",
-  asset5: "保守容量场景，用于高负荷周或核心人员排期试算。",
-  sampleMaintainers: "冷启动和样表回归场景，不作为正式业务口径。",
-  all26: "容量评估和 What-If 场景，用于观察全员承接能力。",
-  businessSupport: "业务部门主责或配合检查场景，用于制度第二章职责协同。"
-};
-
-const poolOrder: AssigneePoolMode[] = ["asset7", "asset5", "businessSupport", "sampleMaintainers", "all26"];
-
 const projectResponsibilityOptions: Array<{ value: NonNullable<Project["primaryResponsibleDept"]>; label: string; hint: string }> = [
   { value: "asset_management", label: "资产管理部主责", hint: "负责主责范围内和非正常类客户检查计划执行" },
   { value: "business_department", label: "业务部门主责", hint: "业务部门负责其主责范围内客户检查计划执行" },
@@ -831,6 +663,44 @@ const personResponsibilityLabels: Record<string, string> = {
   report_owner: "检查报告填写",
   rectification_owner: "整改跟进"
 };
+
+/**
+ * 专项能力分两类，业务含义完全不同：
+ *  - 业务部门归口：按项目的「业务部门」字段匹配（样表里 6 个部门取值）；
+ *  - 专业能力：按项目的业务类型或风险分类匹配。
+ * 混在一个清单里维护，业务分不清哪个标签会命中什么项目。
+ */
+const personSpecialtyGroups: Array<{
+  title: string;
+  hint: string;
+  options: Array<{ tag: string; matches: string }>;
+}> = [
+  {
+    title: "业务部门归口",
+    hint: "按项目的「业务部门」字段匹配，对应制度第二章「确定不同客户检查工作的主责部门」。",
+    options: [
+      { tag: "大湾区金融部客户检查", matches: "业务部门为大湾区金融部的项目" },
+      { tag: "北京分公司客户检查", matches: "业务部门为北京分公司的项目" },
+      { tag: "上海分公司客户检查", matches: "业务部门为上海分公司的项目（该分公司通常自检）" },
+      { tag: "绿色金融部客户检查", matches: "业务部门为绿色金融部的项目" },
+      { tag: "成都办事处客户检查", matches: "业务部门为成都办事处的项目" },
+      { tag: "浙江办事处客户检查", matches: "业务部门为浙江办事处的项目（2026 样表中暂无此部门项目）" }
+    ]
+  },
+  {
+    title: "专业能力",
+    hint: "按项目的业务类型、风险分类或行业匹配，出现在人员匹配链的「专项能力」这一步。",
+    options: [
+      { tag: "直租专员", matches: "业务类型为直租的项目" },
+      { tag: "问题项目专员", matches: "风险分类为不良类的项目" },
+      { tag: "能源环保检查能力", matches: "行业为能源环保的项目" },
+      { tag: "医院项目检查能力", matches: "行业为医疗健康的项目" },
+      { tag: "集团客户检查能力", matches: "检查对象为集团的项目" },
+      { tag: "非现场信息核查", matches: "非现场检查任务" },
+      { tag: "租赁物现场检查", matches: "需核查租赁物的现场任务" }
+    ]
+  }
+];
 
 const personSpecialtyOptions = [
   "直租专员",
@@ -849,50 +719,6 @@ const personSpecialtyOptions = [
 ];
 const fallbackSchedulePersonTypeLabels = new Set(personSpecialtyOptions);
 const offsiteChannelOptions = ["征信系统", "中登网", "法院/被执行人查询", "财务报表", "电话访谈", "网络/媒体", "舆情监控"];
-const manualAssigneeFilterValue = "__manual__";
-
-const emptyScheduleFilterState: ScheduleFilterState = {
-  assignees: [],
-  personTypes: [],
-  customerTypes: [],
-  bizTypes: [],
-  checkTypes: []
-};
-
-const parseRouteList = (value?: string) =>
-  value?.split(",").map((item) => item.trim()).filter(Boolean) ?? [];
-
-const scheduleFilterStateFromRoute = (routeState: RouteState): ScheduleFilterState => {
-  const customerTypeIds = new Set(Object.keys(labelMaps.customerType));
-  const bizTypeIds = new Set(Object.keys(labelMaps.bizType));
-  const checkTypeIds = new Set(Object.keys(labelMaps.checkType));
-  return {
-    assignees: parseRouteList(routeState.assignee),
-    personTypes: parseRouteList(routeState.personType),
-    customerTypes: parseRouteList(routeState.customerType).filter((item): item is Project["customerType"] => customerTypeIds.has(item)),
-    bizTypes: parseRouteList(routeState.bizType).filter((item): item is Project["bizType"] => bizTypeIds.has(item)),
-    checkTypes: parseRouteList(routeState.checkType).filter((item): item is Task["checkType"] => checkTypeIds.has(item))
-  };
-};
-
-const scheduleFilterRouteParams = (filters: ScheduleFilterState): Pick<RouteState, "assignee" | "personType" | "customerType" | "bizType" | "checkType"> => ({
-  assignee: filters.assignees.length ? filters.assignees.join(",") : undefined,
-  personType: filters.personTypes.length ? filters.personTypes.join(",") : undefined,
-  customerType: filters.customerTypes.length ? filters.customerTypes.join(",") : undefined,
-  bizType: filters.bizTypes.length ? filters.bizTypes.join(",") : undefined,
-  checkType: filters.checkTypes.length ? filters.checkTypes.join(",") : undefined
-});
-
-const scheduleFilterHasValue = (filters: ScheduleFilterState) =>
-  filters.assignees.length > 0 || filters.personTypes.length > 0 || filters.customerTypes.length > 0 || filters.bizTypes.length > 0 || filters.checkTypes.length > 0;
-
-const sameScheduleFilterState = (a: ScheduleFilterState, b: ScheduleFilterState) =>
-  a.assignees.join(",") === b.assignees.join(",") &&
-  a.personTypes.join(",") === b.personTypes.join(",") &&
-  a.customerTypes.join(",") === b.customerTypes.join(",") &&
-  a.bizTypes.join(",") === b.bizTypes.join(",") &&
-  a.checkTypes.join(",") === b.checkTypes.join(",");
-
 const schedulePersonTypeLabelsFromTagLibrary = (tagLibrary: TagDefinition[]) => {
   const labels = tagLibrary
     .filter((tag) =>
@@ -1114,8 +940,8 @@ const getProjectFieldRequirements = (project: Project): ProjectFieldRequirement[
   project.partyType === "group" && stockCountAffectsFrequency(project) && (project.memberCount === null || project.memberCount === undefined)
     ? requirement("memberCount", "集团旗下存量客户数", "frequency", ["memberCount"], "集团检查对象需要填写旗下我司存量客户数，用于判断集团客户现场检查次数。")
     : null,
-  project.industry === "energy" && project.exposureBalance <= 300_000_000 && (project.gridConnected === null || project.accountMonitored === null || project.repayClean3y === null)
-    ? requirement("energyExemption", "能源豁免条件", "frequency", ["gridConnected", "accountMonitored", "repayClean3y"], "能源环保项目可补充并网、账户监管和近三年还款情况，用于判断是否免现场检查；缺失不阻断发布。", "确认能源豁免条件", "warn")
+  needsEnergyExemptionReview(project)
+    ? requirement("energyExemption", "豁免判断待补", "frequency", [...energyExemptionFields], "制度给了三组并列的免现场条件（存续期超3年／实时监控+账户监管／电费凭证+账户监管），公共前提是已并网且近三年还款正常。字段缺失只是无法判断能否豁免，不阻断发布。", "补充豁免判断字段", "warn")
     : null,
   project.isWarning && !project.warningPlan ? requirement("warningPlan", "预警处理方案", "frequency", ["warningPlan"], "预警客户按处理方案及时安排检查，需要先补充处理方案。") : null,
   project.companySpecialRequirement && !project.approvalRequirement ? requirement("approvalRequirement", "特殊要求依据", "frequency", ["approvalRequirement"], "公司或批复存在特殊要求时，需要记录依据，后续排期才可追溯。") : null
@@ -1125,8 +951,6 @@ const projectPendingItems = (project: Project) => [
   ...getProjectFieldRequirements(project).map((item) => item.label)
 ].filter((item): item is string => Boolean(item));
 
-type ProjectSchedulingStatus = "ready" | "missing_fields" | "excluded";
-type ProjectReadinessFilter = "all" | ProjectSchedulingStatus;
 type ProjectSchedulingReadiness = {
   status: ProjectSchedulingStatus;
   statusLabel: string;
@@ -1142,32 +966,25 @@ type ProjectSchedulingReadiness = {
 type ProjectSaveState = "idle" | "saving" | "success" | "error";
 type ProjectPostSaveNextAction = "freeze_projects" | "continue_fields" | "none";
 
-type EnergyFieldKey = "gridConnected" | "accountMonitored" | "repayClean3y";
+type EnergyFieldKey = EnergyExemptionField;
 type EnergyMissingFilter = "any" | EnergyFieldKey;
 type EnergyBulkValue = "keep" | "true" | "false";
 
-const energyFieldKeys: EnergyFieldKey[] = ["gridConnected", "accountMonitored", "repayClean3y"];
-const energyFieldLabels: Record<EnergyFieldKey, string> = {
-  gridConnected: "并网情况",
-  accountMonitored: "账户监管",
-  repayClean3y: "近三年还款正常"
-};
+const energyFieldKeys: EnergyFieldKey[] = [...energyExemptionFields];
+const emptyEnergyBulkValues = () =>
+  Object.fromEntries(energyExemptionFields.map((field) => [field, "keep"])) as Record<EnergyFieldKey, EnergyBulkValue>;
+const energyFieldLabels = energyExemptionFieldLabels;
 const energyFilterLabels: Record<EnergyMissingFilter, string> = {
-  any: "三项任一缺失",
-  gridConnected: "缺并网情况",
-  accountMonitored: "缺账户监管",
-  repayClean3y: "缺近三年还款正常"
+  any: "任一判断字段缺失",
+  ...(Object.fromEntries(
+    energyExemptionFields.map((field) => [field, `缺${energyExemptionFieldLabels[field]}`])
+  ) as Record<EnergyFieldKey, string>)
 };
 
 const energyBooleanLabel = (value: boolean | null | undefined) => (value === null || value === undefined ? "待确认" : value ? "是" : "否");
-const isEnergyR5ScopeProject = (project: Project) => project.industry === "energy" && project.exposureBalance <= 300_000_000;
+// R5 的判定统一由 scheduler 提供，界面预览与实际排期结果必然一致。
+const isEnergyR5ScopeProject = isEnergyExemptionScope;
 const energyFieldMissing = (project: Project, field: EnergyFieldKey) => project[field] === null;
-const needsEnergyExemptionReview = (project: Project) => isEnergyR5ScopeProject(project) && energyFieldKeys.some((field) => energyFieldMissing(project, field));
-const satisfiesEnergyExemption = (project: Project) =>
-  isEnergyR5ScopeProject(project) &&
-  project.gridConnected === true &&
-  project.repayClean3y === true &&
-  (project.accountMonitored === true || project.realtimeMonitored === true);
 
 const applyEnergyPreviewUpdates = (project: Project, values: Record<EnergyFieldKey, EnergyBulkValue>) => {
   const patch = Object.fromEntries(
@@ -1270,8 +1087,6 @@ const personMatchableProjectCount = (person: Person, projects: Project[]) =>
     (project.isNpl && person.specialTags.includes("问题项目专员"))
   ).length;
 
-type PersonSchedulingStatus = "ready" | "missing_fields" | "needs_capability" | "inactive";
-type PersonReadinessFilter = "all" | PersonSchedulingStatus;
 type PersonPoolFilter = "all" | AssigneePoolMode;
 type PersonSchedulingReadiness = {
   status: PersonSchedulingStatus;
@@ -1546,20 +1361,6 @@ const projectInfoComplete = (project: Project) =>
       project.exposureBalance >= 0 &&
       project.exposureInit >= 0
   );
-
-const checkTypeText = (type: Task["checkType"]) => (type === "onsite" ? "现场检查" : "非现场检查");
-
-const isManualTask = (task: Task) => task.status === "manual_needed" || task.status === "unplaceable";
-
-const taskMissingItems = (task: Task) => {
-  const items = [];
-  if (!task.assigneeId) items.push("负责人");
-  if (!task.scheduledDate) items.push("开始日期");
-  if (task.status === "unplaceable") items.push("可用完整工作周");
-  return items.length ? items : ["人工复核"];
-};
-
-const taskShortTitle = (task: Task) => `${task.checkType === "onsite" ? "现场" : "非现场"}第 ${task.occurrenceIndex} 次`;
 
 const taskWindowText = (task: Task) =>
   task.status === "exempted"
@@ -2247,7 +2048,8 @@ function ProjectHandlingDrawer({
                 <summary className="policy-editor-heading"><span>必要字段</span><strong>基础信息</strong></summary>
                 {sectionRequirement("basic") ? <p className="requirement-reason">{sectionRequirement("basic")?.reason}</p> : null}
                 <div className="form-grid">
-                  <label className={`field-label ${isFieldHighlighted("name") ? "field-label-missing" : ""}`}>项目名称<input ref={setFieldRef("name")} className="search" value={project.name} onChange={(event) => onUpdate({ name: event.target.value })} /></label>
+                  <label className={`field-label ${isFieldHighlighted("name") ? "field-label-missing" : ""}`}>客户名称<input ref={setFieldRef("name")} className="search" value={project.customerName ?? project.name} onChange={(event) => onUpdate({ name: event.target.value, customerName: event.target.value })} /></label>
+                  <label className="field-label">融资项目名称<input className="search" value={project.projectName ?? ""} placeholder="同一客户多笔融资时填写" onChange={(event) => onUpdate({ projectName: event.target.value || null })} /></label>
                   <label className={`field-label ${isFieldHighlighted("dept") ? "field-label-missing" : ""}`}>业务部门<input ref={setFieldRef("dept")} className="search" value={project.dept} onChange={(event) => onUpdate({ dept: event.target.value })} /></label>
                   <label>归属集团编号<input className="search" value={project.groupId ?? ""} onChange={(event) => onUpdate({ groupId: event.target.value || null })} /></label>
                   <label>归属集团名称<input className="search" value={project.groupName ?? ""} onChange={(event) => onUpdate({ groupName: event.target.value || null })} /></label>
@@ -2333,6 +2135,23 @@ function ProjectHandlingDrawer({
   );
 }
 
+/**
+ * 同一客户有多笔融资时，在项目行上标出来：检查按客户算，任务只落在代表项目上，
+ * 其余融资不会各自再排一次。不标的话业务会以为漏排了。
+ */
+const customerFinancingNote = (customerIndex: ReturnType<typeof buildCustomerIndex>, project: Project) => {
+  const customer = customerIndex.byProjectId.get(project.id);
+  if (!customer || customer.projectIds.length <= 1) return null;
+  const isRepresentative = customer.representativeProjectId === project.id;
+  return (
+    <div className={`muted ${isRepresentative ? "" : "field-label-missing"}`}>
+      {isRepresentative
+        ? `同客户 ${customer.projectIds.length} 笔融资，检查合并在本项目上`
+        : `同客户 ${customer.projectIds.length} 笔融资，检查已合并到 ${customer.representativeProjectId}`}
+    </div>
+  );
+};
+
 function ProjectInputView({
   planning,
   projects,
@@ -2355,6 +2174,9 @@ function ProjectInputView({
   request: WorkspaceRequest;
 }) {
   const issues = planning.projectChangeSet.issues;
+  // 检查以客户为单位（细则第八条）。同一客户的多笔融资在表格里标出来，
+  // 业务才看得出「这个客户今年一共几次」而不是逐笔各看各的。
+  const customerIndex = useMemo(() => buildCustomerIndex(projects), [projects]);
   const inScopeProjects = projects.filter((project) => !projectIsExempted(project));
   const exemptedProjects = projects.filter(projectIsExempted);
   const currentRuleIssues = issueBoard.issues.filter((issue) => issue.kind === "rule_gap");
@@ -2384,11 +2206,7 @@ function ProjectInputView({
   const [isEnergyWorkbenchOpen, setIsEnergyWorkbenchOpen] = useState(false);
   const [energyFilter, setEnergyFilter] = useState<EnergyMissingFilter>("any");
   const [selectedEnergyProjectIds, setSelectedEnergyProjectIds] = useState<string[]>([]);
-  const [energyBulkValues, setEnergyBulkValues] = useState<Record<EnergyFieldKey, EnergyBulkValue>>({
-    gridConnected: "keep",
-    accountMonitored: "keep",
-    repayClean3y: "keep"
-  });
+  const [energyBulkValues, setEnergyBulkValues] = useState<Record<EnergyFieldKey, EnergyBulkValue>>(emptyEnergyBulkValues);
   const [activeRequirementKey, setActiveRequirementKey] = useState<string | null>(null);
   const [activeRequirementRevealToken, setActiveRequirementRevealToken] = useState(0);
   const [validationMessage, setValidationMessage] = useState("");
@@ -2440,9 +2258,12 @@ function ProjectInputView({
   const canSubmitEnergyBulk = selectedEnergyProjects.length > 0 && Object.keys(energyUpdates).length > 0;
   const missingEnergyCounts = {
     any: energyPendingProjects.length,
-    gridConnected: energyPendingProjects.filter((project) => energyFieldMissing(project, "gridConnected")).length,
-    accountMonitored: energyPendingProjects.filter((project) => energyFieldMissing(project, "accountMonitored")).length,
-    repayClean3y: energyPendingProjects.filter((project) => energyFieldMissing(project, "repayClean3y")).length
+    ...(Object.fromEntries(
+      energyExemptionFields.map((field) => [
+        field,
+        energyPendingProjects.filter((project) => energyFieldMissing(project, field)).length
+      ])
+    ) as Record<EnergyFieldKey, number>)
   } satisfies Record<EnergyMissingFilter, number>;
 
   const updateDraft = (patch: Partial<Project>) => {
@@ -2672,7 +2493,7 @@ function ProjectInputView({
         `已确认 ${result.updatedCount} 个能源环保项目。当前仍待确认 ${result.afterSummary.pendingEnergyProjects} 个，预计命中 R5 免现场 ${result.afterSummary.r5ExemptedProjects} 个。`
       );
       setSelectedEnergyProjectIds([]);
-      setEnergyBulkValues({ gridConnected: "keep", accountMonitored: "keep", repayClean3y: "keep" });
+      setEnergyBulkValues(emptyEnergyBulkValues());
       setBulkDeleteMessage("能源豁免字段已更新，项目池需重新冻结");
     } catch (error) {
       setEnergyBulkMessage(error instanceof Error ? readableApiError(error.message) : "批量确认失败，请稍后重试");
@@ -3289,7 +3110,8 @@ function ProjectInputView({
                 <summary className="policy-editor-heading"><span>必要字段</span><strong>基础信息</strong></summary>
                 {sectionRequirement("basic") ? <p className="requirement-reason">{sectionRequirement("basic")?.reason}</p> : null}
                 <div className="form-grid">
-                  <label className={`field-label ${isFieldHighlighted("name") ? "field-label-missing" : ""}`}>项目名称<input ref={setFieldRef("name")} className="search" value={draft.name} onChange={(event) => updateDraft({ name: event.target.value })} /></label>
+                  <label className={`field-label ${isFieldHighlighted("name") ? "field-label-missing" : ""}`}>客户名称<input ref={setFieldRef("name")} className="search" value={draft.customerName ?? draft.name} onChange={(event) => updateDraft({ name: event.target.value, customerName: event.target.value })} /></label>
+                  <label className="field-label">融资项目名称<input className="search" value={draft.projectName ?? ""} placeholder="同一客户多笔融资时填写" onChange={(event) => updateDraft({ projectName: event.target.value || null })} /></label>
                   <label className={`field-label ${isFieldHighlighted("dept") ? "field-label-missing" : ""}`}>业务部门<input ref={setFieldRef("dept")} className="search" value={draft.dept} onChange={(event) => updateDraft({ dept: event.target.value })} /></label>
                   <label>归属集团编号<input className="search" value={draft.groupId ?? ""} onChange={(event) => updateDraft({ groupId: event.target.value || null })} /></label>
                   <label>归属集团名称<input className="search" value={draft.groupName ?? ""} onChange={(event) => updateDraft({ groupName: event.target.value || null })} /></label>
@@ -3511,7 +3333,7 @@ function ProjectInputView({
             <thead>
               <tr>
                 <th>选择</th>
-                <th>项目</th>
+                <th>客户 / 融资项目</th>
                 <th>检查对象</th>
                 <th>入池状态</th>
                 <th>频次依据</th>
@@ -3535,8 +3357,10 @@ function ProjectInputView({
                       />
                     </td>
                     <td>
-                      <div className="project-name">{project.name}</div>
+                      <div className="project-name">{project.customerName ?? project.name}</div>
+                      {project.projectName ? <div className="muted">{project.projectName}</div> : null}
                       <div className="muted">{project.groupName ?? `项目编号 ${project.id}`}</div>
+                      {customerFinancingNote(customerIndex, project)}
                     </td>
                     <td>
                       <div className="project-name">{labelMaps.partyType[project.partyType]}</div>
@@ -3926,17 +3750,28 @@ function PeopleHandlingDrawer({
               </div>
               <div>
                 <h3>专项能力</h3>
-                <div className="check-chip-grid">
-                  {personSpecialtyOptions.map((tag) => {
-                    const selected = person.specialTags.includes(tag);
-                    return (
-                      <label className="check-line compact" key={tag}>
-                        <input type="checkbox" checked={selected} onChange={(event) => onUpdate({ specialTags: event.target.checked ? [...person.specialTags, tag] : person.specialTags.filter((item) => item !== tag) })} />
-                        {tag}
-                      </label>
-                    );
-                  })}
-                </div>
+                {personSpecialtyGroups.map((group) => (
+                  <div key={group.title} className="specialty-group">
+                    <div className="specialty-group-heading">
+                      <strong>{group.title}</strong>
+                      <span className="muted">{group.hint}</span>
+                    </div>
+                    <div className="check-chip-grid">
+                      {group.options.map(({ tag, matches }) => {
+                        const selected = person.specialTags.includes(tag);
+                        return (
+                          <label className="check-line compact" key={tag} title={`会默认匹配：${matches}`}>
+                            <input type="checkbox" checked={selected} onChange={(event) => onUpdate({ specialTags: event.target.checked ? [...person.specialTags, tag] : person.specialTags.filter((item) => item !== tag) })} />
+                            <span>
+                              {tag}
+                              {selected ? <span className="muted specialty-match">默认匹配：{matches}</span> : null}
+                            </span>
+                          </label>
+                        );
+                      })}
+                    </div>
+                  </div>
+                ))}
               </div>
             </div>
           </details>
@@ -4290,6 +4125,53 @@ function PeopleInputView({
   );
 }
 
+const policyClauseNodeRows = (
+  nodes: typeof policyClauseTree.axes[number]["nodes"],
+  depth: number,
+  impactForRule: (ruleId: string) => number
+): React.ReactNode[] =>
+  nodes.flatMap((node) => [
+    <div key={node.id} className="clause-node" style={{ marginLeft: depth * 18 }}>
+      <div className="clause-node-head">
+        <span className="clause-marker">{node.marker}</span>
+        <strong>{node.title}</strong>
+        {node.ruleIds.map((ruleId) => (
+          <span key={ruleId} className="chip" title={`本期命中 ${impactForRule(ruleId)} 个项目`}>
+            {ruleId}
+            {impactForRule(ruleId) ? ` · ${impactForRule(ruleId)}` : ""}
+          </span>
+        ))}
+      </div>
+      {node.note ? <div className="muted clause-note">{node.note}</div> : null}
+    </div>,
+    ...(node.children ? policyClauseNodeRows(node.children, depth + 1, impactForRule) : [])
+  ]);
+
+/**
+ * 频次规则的优先级来自条文本身的层级，不是产品设计。业务多次误读为
+ * 「系统漏了医疗的非现场」，把这棵树画出来，优先级的来源就一目了然。
+ */
+function PolicyClauseTreeView({ impactForRule }: { impactForRule: (ruleId: string) => number }) {
+  return (
+    <div className="clause-tree">
+      <p className="muted">
+        {policyClauseTree.sourceDocument} · {policyClauseTree.articleNo} {policyClauseTree.articleTitle}
+      </p>
+      {policyClauseTree.axes.map((axis) => (
+        <section key={axis.checkType} className="clause-axis">
+          <h4>{axis.title}</h4>
+          <p className="muted">{axis.summary}</p>
+          {policyClauseNodeRows(axis.nodes, 0, impactForRule)}
+        </section>
+      ))}
+      <p className="muted clause-footnote">
+        条文的层级就是规则的优先级：不良类走「（一）」，在此终止，因此永远不会进入「（二）」下的医院分档；
+        内部客户和协同A 走「（二）2、3」，同样不适用挂在「1、外部客户及协同B类客户」之下的行业专项。
+      </p>
+    </div>
+  );
+}
+
 function RulesInputView({
   planning,
   run,
@@ -4336,7 +4218,7 @@ function RulesInputView({
   const currentProjectDataIssues = issueBoard.issues.filter((issue) => issue.kind === "project_data_gap");
   const currentManualIssues = issueBoard.issues.filter((issue) => issue.kind === "manual_confirm");
   const currentConflictIssues = issueBoard.issues.filter((issue) => issue.kind === "time_conflict" || issue.kind === "hint");
-  const [layer, setLayer] = useState<"business" | "evidence" | "tags" | "system">("business");
+  const [layer, setLayer] = useState<"business" | "evidence" | "clauses" | "tags" | "system">("business");
   const [selectedPending, setSelectedPending] = useState<PendingRuleDecision | null>(currentPendingDecisions[0] ?? null);
   const [highlightEvidenceIds, setHighlightEvidenceIds] = useState<string[]>([]);
   const [activeRulePanel, setActiveRulePanel] = useState<RuleActionPanelMode | null>(null);
@@ -4733,6 +4615,9 @@ function RulesInputView({
           <button className={layer === "evidence" ? "active" : ""} onClick={() => setLayer("evidence")}>
             制度依据
           </button>
+          <button className={layer === "clauses" ? "active" : ""} onClick={() => setLayer("clauses")}>
+            条文层级
+          </button>
           <button className={layer === "tags" ? "active" : ""} onClick={() => setLayer("tags")}>
             标签体系
           </button>
@@ -4743,6 +4628,7 @@ function RulesInputView({
 
         {layer === "business" ? <BusinessRuleOrdering systemMap={systemMap} orders={orders} tagLibrary={tagLibrary} impactForRule={impactedCount} /> : null}
         {layer === "evidence" ? <EvidenceLibraryView evidence={evidence} orders={orders} impactForRule={impactedCount} highlightIds={highlightEvidenceIds} /> : null}
+        {layer === "clauses" ? <PolicyClauseTreeView impactForRule={(ruleId) => rules[ruleId] ?? 0} /> : null}
         {layer === "tags" ? <TagLibraryView tagLibrary={tagLibrary} taxonomy={tagTaxonomy} orders={orders} projects={projects} people={people} tagCoverage={tagCoverage} /> : null}
         {layer === "system" ? (
           <div className="rules-grid">
@@ -6101,8 +5987,6 @@ type ScheduleProjectTypeFacet =
       tooltip: string;
     };
 
-const toggleStringValue = <T extends string>(items: T[], value: T) =>
-  items.includes(value) ? items.filter((item) => item !== value) : [...items, value];
 
 function ScheduleFilterBar({
   filters,
@@ -6481,7 +6365,12 @@ const drawerExplanationFromLog = (entry: DecisionExplanation, title: string): Dr
   keyFacts: entry.keyFacts,
   policyBasis: entry.policyBasis,
   systemAction: entry.systemAction,
-  traceRuleLabel: businessRuleLabel(entry.trace.technicalRuleId),
+  // 人员匹配没有制度规则号，businessRuleLabel 只会返回泛泛的「业务规则」；
+  // 这里改成显示具体的匹配依据，业务才知道是继承集团还是沿用原维护人。
+  traceRuleLabel:
+    entry.step === "assignee"
+      ? explainAssignmentBasis(entry.trace.ruleText).title
+      : businessRuleLabel(entry.trace.technicalRuleId),
   traceStatusLabel: "已留痕"
 });
 

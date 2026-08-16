@@ -25,8 +25,8 @@ const createRun = () => {
 const logsForProject = (run: SchedulingRun, projectId: string) =>
   run.decisionLogs.filter((log) => log.projectId === projectId);
 
-const frequencyLog = (run: SchedulingRun, projectId: string) =>
-  logsForProject(run, projectId).find((log) => log.step === "frequency");
+const frequencyLog = (run: SchedulingRun, projectId: string, checkType: "onsite" | "offsite" = "onsite") =>
+  logsForProject(run, projectId).find((log) => log.step === "frequency" && log.inputs.checkType === checkType);
 
 const scopeLog = (run: SchedulingRun, projectId: string) =>
   logsForProject(run, projectId).find((log) => log.step === "scope");
@@ -52,39 +52,55 @@ const expectRule = (run: SchedulingRun, projectId: string, ruleId: string) => {
 describe("acceptance matrix: project-person-rule-schedule", () => {
   it("covers the 25 business project scenarios with expected rules and task outputs", () => {
     const { run } = createRun();
+    // 现场与非现场是两条独立的频次轴，各自命中各自的规则。
+    // 非现场轴依据实施细则第十三条·非现场检查：集团/担保人(OFF-1)与不良类(OFF-2)不做，
+    // 内部(OFF-3)与协同A(OFF-4)由部门确认，其余客户每年一次(OFF-5)。
     const expected = [
-      { id: "T01", scope: "IN-1", rule: null, onsite: 0, offsite: 0 },
-      { id: "T02", scope: "IN-2", rule: null, onsite: 0, offsite: 0 },
-      { id: "T03", scope: "IN-3", rule: null, onsite: 0, offsite: 0 },
-      { id: "T04", scope: "IN-5", rule: "R10", onsite: 2, offsite: 1 },
-      { id: "T05", scope: "IN-5", rule: "R11", onsite: 1, offsite: 1 },
-      { id: "T06", scope: "IN-5", rule: "R12", onsite: 1, offsite: 1 },
-      { id: "T07", scope: "IN-5", rule: "R15", onsite: 1, offsite: 0 },
-      { id: "T08", scope: "IN-5", rule: "R3", onsite: 1, offsite: 0 },
-      { id: "T09", scope: "IN-5", rule: "R4", onsite: 1, offsite: 0 },
-      { id: "T10", scope: "IN-5", rule: "R5", onsite: 0, offsite: 0 },
-      { id: "T11", scope: "IN-5", rule: "R10", onsite: 2, offsite: 1 },
-      { id: "T12", scope: "IN-5", rule: "R7", onsite: 1, offsite: 0 },
-      { id: "T13", scope: "IN-5", rule: "R8", onsite: 2, offsite: 0 },
-      { id: "T14", scope: "IN-5", rule: "P5", onsite: 0, offsite: 0 },
-      { id: "T15", scope: "IN-5", rule: "R11", onsite: 1, offsite: 1 },
-      { id: "T16", scope: "IN-5", rule: "R11", onsite: 1, offsite: 1 },
-      { id: "T17", scope: "IN-5", rule: "R1", onsite: 1, offsite: 0 },
-      { id: "T18", scope: "IN-5", rule: "R2", onsite: 2, offsite: 0 },
-      { id: "T19", scope: "IN-5", rule: "R9", onsite: 1, offsite: 0 },
-      { id: "T20", scope: "IN-5", rule: "R13", onsite: 2, offsite: 0 },
-      { id: "T21", scope: "IN-5", rule: "R6", onsite: 0, offsite: 0 },
-      { id: "T22", scope: "IN-5", rule: "R7", onsite: 1, offsite: 0 },
-      { id: "T23", scope: "IN-5", rule: "R11", onsite: 1, offsite: 1 },
-      { id: "T24", scope: "IN-5", rule: "P7", onsite: 1, offsite: 0 },
-      { id: "T25", scope: "IN-5", rule: "R0", onsite: 2, offsite: 0 }
+      { id: "T01", scope: "IN-1", rule: null, offsiteRule: null, onsite: 0, offsite: 0 },
+      { id: "T02", scope: "IN-2", rule: null, offsiteRule: null, onsite: 0, offsite: 0 },
+      { id: "T03", scope: "IN-3", rule: null, offsiteRule: null, onsite: 0, offsite: 0 },
+      { id: "T04", scope: "IN-5", rule: "R10", offsiteRule: "OFF-5", onsite: 2, offsite: 1 },
+      { id: "T05", scope: "IN-5", rule: "R11", offsiteRule: "OFF-5", onsite: 1, offsite: 1 },
+      { id: "T06", scope: "IN-5", rule: "R12", offsiteRule: "OFF-5", onsite: 1, offsite: 1 },
+      { id: "T07", scope: "IN-5", rule: "R15", offsiteRule: "OFF-5", onsite: 1, offsite: 1 },
+      { id: "T08", scope: "IN-5", rule: "R3", offsiteRule: "OFF-3", onsite: 1, offsite: 1 },
+      { id: "T09", scope: "IN-5", rule: "R4", offsiteRule: "OFF-4", onsite: 1, offsite: 1 },
+      { id: "T10", scope: "IN-5", rule: "R5", offsiteRule: "OFF-5", onsite: 0, offsite: 1 },
+      { id: "T11", scope: "IN-5", rule: "R10", offsiteRule: "OFF-5", onsite: 2, offsite: 1 },
+      { id: "T12", scope: "IN-5", rule: "R7", offsiteRule: "OFF-5", onsite: 1, offsite: 1 },
+      { id: "T13", scope: "IN-5", rule: "R8", offsiteRule: "OFF-1", onsite: 2, offsite: 0 },
+      { id: "T14", scope: "IN-5", rule: "P5", offsiteRule: "OFF-1", onsite: 0, offsite: 0 },
+      { id: "T15", scope: "IN-5", rule: "R11", offsiteRule: "OFF-1", onsite: 1, offsite: 0 },
+      { id: "T16", scope: "IN-5", rule: "R11", offsiteRule: "OFF-5", onsite: 1, offsite: 1 },
+      { id: "T17", scope: "IN-5", rule: "R1", offsiteRule: "OFF-5", onsite: 1, offsite: 1 },
+      { id: "T18", scope: "IN-5", rule: "R2", offsiteRule: "OFF-2", onsite: 2, offsite: 0 },
+      { id: "T19", scope: "IN-5", rule: "R9", offsiteRule: "OFF-1", onsite: 1, offsite: 0 },
+      { id: "T20", scope: "IN-5", rule: "R13", offsiteRule: "OFF-1", onsite: 2, offsite: 0 },
+      { id: "T21", scope: "IN-5", rule: "R6", offsiteRule: "OFF-5", onsite: 0, offsite: 1 },
+      { id: "T22", scope: "IN-5", rule: "R7", offsiteRule: "OFF-5", onsite: 1, offsite: 1 },
+      { id: "T23", scope: "IN-5", rule: "R11", offsiteRule: "OFF-1", onsite: 1, offsite: 0 },
+      { id: "T24", scope: "IN-5", rule: "P7", offsiteRule: "OFF-5", onsite: 1, offsite: 1 },
+      { id: "T25", scope: "IN-5", rule: "R0", offsiteRule: "OFF-5", onsite: 2, offsite: 1 }
     ];
 
     for (const item of expected) {
       expect(scopeLog(run, item.id)?.ruleHit).toBe(item.scope);
       if (item.rule) expectRule(run, item.id, item.rule);
+      if (item.offsiteRule) expect(frequencyLog(run, item.id, "offsite")?.ruleHit).toBe(item.offsiteRule);
       expect(countTasks(run, item.id, "onsite")).toBe(item.onsite);
       expect(countTasks(run, item.id, "offsite")).toBe(item.offsite);
+    }
+
+    // 二维化的头号回归断言：集团与担保人检查对象的非现场恒为 0。
+    // 拆轴前它们靠「集团规则顺带把非现场也定成 0」侥幸正确，拆轴后必须由 OFF-1 显式保证。
+    for (const projectId of ["T13", "T14", "T15", "T19", "T20", "T23"]) {
+      expect(frequencyLog(run, projectId, "offsite")?.ruleHit).toBe("OFF-1");
+      expect(countTasks(run, projectId, "offsite")).toBe(0);
+    }
+    // 逾期(R0)、预警(R1)、能源豁免(R5) 的现场口径不再牵连非现场：三者都应有 1 次非现场。
+    for (const projectId of ["T25", "T17", "T10"]) {
+      expect(frequencyLog(run, projectId, "offsite")?.ruleHit).toBe("OFF-5");
+      expect(countTasks(run, projectId, "offsite")).toBe(1);
     }
 
     const t04OnsiteHalves = new Set(tasksFor(run, "T04").filter((task) => task.checkType === "onsite").map((task) => task.scheduledDate!.slice(5, 7) <= "06" ? "H1" : "H2"));
@@ -97,7 +113,8 @@ describe("acceptance matrix: project-person-rule-schedule", () => {
     }
 
     expect(run.audit.ruleGap).toBe(1);
-    expect(run.audit.pendingManual).toBe(5);
+    // 7 = 现场轴 5 项（T07/T08/T09/T17/T24）+ 非现场轴 2 项（T08 内部、T09 协同A 由部门确认）
+    expect(run.audit.pendingManual).toBe(7);
     expect(run.conflicts.filter((conflict) => conflict.severity === "hard")).toHaveLength(0);
   });
 
@@ -141,7 +158,7 @@ describe("acceptance matrix: project-person-rule-schedule", () => {
     const issueBoard = createIssueBoard({ run, projects });
     expect(issueBoard.summary.rule_gap).toBe(0);
     expect(issueBoard.summary.project_data_gap).toBe(1);
-    expect(issueBoard.summary.manual_confirm).toBe(5);
+    expect(issueBoard.summary.manual_confirm).toBe(7);
     expect(issueBoard.issues.find((issue) => issue.technicalRuleId === "P5")?.kind).toBe("project_data_gap");
     expect(issueBoard.issues.find((issue) => issue.projectId === "T08")?.kind).toBe("manual_confirm");
     expect(issueBoard.issues.find((issue) => issue.projectId === "T17")?.kind).toBe("manual_confirm");
@@ -234,10 +251,13 @@ describe("acceptance matrix: project-person-rule-schedule", () => {
     const { projects, run } = createRun();
     const suggestions = generateRuleSuggestions({ run, projects, existingDrafts: [], now });
     expect(suggestions.batch.summary.generatedDrafts).toBe(0);
-    expect(suggestions.batch.summary.manualSuggestions).toBe(5);
+    expect(suggestions.batch.summary.manualSuggestions).toBe(7);
     expect(suggestions.batch.summary.skipped).toBe(0);
     expect(suggestions.drafts).toEqual([]);
-    expect(suggestions.batch.manualSuggestions.map((item) => item.projectId).sort()).toEqual(["T07", "T08", "T09", "T17", "T24"]);
+    // T08/T09 各出现两次：现场轴和非现场轴都需要部门确认，是两件独立的待办。
+    expect(suggestions.batch.manualSuggestions.map((item) => item.projectId).sort()).toEqual(
+      ["T07", "T08", "T08", "T09", "T09", "T17", "T24"]
+    );
 
     const t07Task = tasksFor(run, "T07")[0]!;
     const withOffsite = adjustProjectTaskCount(run, projects.find((project) => project.id === "T07")!, "offsite", 1, "验收：小额项目人工增加非现场");
@@ -268,10 +288,22 @@ describe("acceptance matrix: project-person-rule-schedule", () => {
     const { run } = createRun();
     const onsiteTasks = run.tasks.filter((task) => task.checkType === "onsite" && task.assigneeId);
     const first = onsiteTasks[0]!;
-    const second = onsiteTasks.find((task) => task.id !== first.id && task.assigneeId !== first.assigneeId)!;
-    const sameAssignee = overrideDecision(run, second.id, "assigneeId", first.assigneeId, "验收：制造同人同周冲突");
-    const sameWeek = overrideDecision(sameAssignee, second.id, "scheduledDate", first.scheduledDate!, "验收：制造同人同周冲突");
-    expect(sameWeek.conflicts.some((conflict) => conflict.kind === "H-4" && conflict.severity === "hard")).toBe(true);
+    const movable = onsiteTasks.filter(
+      (task) => task.id !== first.id && (task.assigneeId !== first.assigneeId || task.scheduledDate !== first.scheduledDate)
+    );
+    expect(movable.length).toBeGreaterThanOrEqual(2);
+
+    // 业务口径是一人一周可做 2 个现场检查，所以挪进来第 2 个不算冲突……
+    const moveInto = (current: typeof run, task: (typeof onsiteTasks)[number]) => {
+      const withAssignee = overrideDecision(current, task.id, "assigneeId", first.assigneeId, "验收：制造同人同周冲突");
+      return overrideDecision(withAssignee, task.id, "scheduledDate", first.scheduledDate!, "验收：制造同人同周冲突");
+    };
+    const twoInWeek = moveInto(run, movable[0]!);
+    expect(twoInWeek.conflicts.some((conflict) => conflict.kind === "H-4")).toBe(false);
+
+    // ……挪进第 3 个才超出每周上限，触发硬冲突。
+    const threeInWeek = moveInto(twoInWeek, movable[1]!);
+    expect(threeInWeek.conflicts.some((conflict) => conflict.kind === "H-4" && conflict.severity === "hard")).toBe(true);
   });
 
   it("runs a 300+ project performance smoke without breaking audit consistency", () => {

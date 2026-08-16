@@ -35,8 +35,8 @@ const projectScenarioLabels: Record<string, string> = {
   T24: "内部客户二",
   T25: "部门确认回租",
   T26: "部门确认直租",
-  T27: "能源豁免账户监管",
-  T28: "能源豁免实时监控",
+  T27: "能源豁免电费凭证",
+  T28: "能源豁免长存续期",
   T29: "能源大额并网",
   T30: "能源超大额",
   T31: "公立医院中期六月",
@@ -150,18 +150,23 @@ export const createFiftyProjectFixture = () => {
     }),
     makeProject(collabA, "T25", "协同A回租项目", { exposureBalance: 130_000_000 }),
     makeProject(collabA, "T26", "协同A直租项目", { bizType: "direct_lease", exposureBalance: 65_000_000 }),
-    makeProject(energyExempt, "T27", "能源豁免账户监管项目", {
+    // 第 3 组：已并网 + 近6个月电费结算单和发票 + 账户监管 + 近三年还款正常
+    makeProject(energyExempt, "T27", "能源豁免电费凭证项目", {
       exposureBalance: 110_000_000,
       gridConnected: true,
       accountMonitored: true,
       realtimeMonitored: false,
+      powerBillEvidence6m: true,
       repayClean3y: true
     }),
-    makeProject(energyExempt, "T28", "能源豁免实时监控项目", {
+    // 第 1 组：已并网 + 项目存续期超过3年（翻单续做自首次放款起算）+ 近三年还款正常
+    makeProject(energyExempt, "T28", "能源豁免长存续期项目", {
       exposureBalance: 230_000_000,
       gridConnected: true,
       accountMonitored: false,
-      realtimeMonitored: true,
+      realtimeMonitored: false,
+      powerBillEvidence6m: false,
+      firstDrawdownDate: "2021-06-01",
       repayClean3y: true
     }),
     makeProject(energyLarge, "T29", "能源大额并网项目", { exposureBalance: 360_000_000 }),
