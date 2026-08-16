@@ -10,19 +10,24 @@
  * baseline (scripts/reconcile-baseline.json) freezes the current numbers so an
  * unexplained movement fails the gate instead of sliding through unnoticed.
  *
- *   npm run reconcile              # report + compare against the baseline
- *   npm run reconcile -- --update  # accept the current numbers as the new baseline
+ *   npm run reconcile                         # 报告 + 与基线比对
+ *   npm run reconcile -- --update             # 把当前数字接受为新基线
+ *   npm run reconcile -- --export <path>      # 额外把样表次数为 0、引擎认为该查的项目按四类导出；不对账数字
  */
 import fs from "node:fs";
 import path from "node:path";
-import type { Project, SchedulingRun } from "@inspection/domain";
+import { labelMaps, type Project, type SchedulingRun } from "@inspection/domain";
 import {
   DEFAULT_ONSITE_PER_WEEK,
   buildPeopleFromProjects,
   createRuleAvailabilityReport,
   generateRun,
   importProjectsFromXlsx,
-  businessRuleByTechnicalId
+  businessRuleByTechnicalId,
+  isEnergyExemptionScope,
+  writeWorkbookFile,
+  type WorkbookRow,
+  type WorkbookSheets
 } from "@inspection/scheduler";
 import { resolveSampleWorkbook, sampleWorkbookCandidates } from "./sample-workbook.js";
 
@@ -80,6 +85,29 @@ const frequencyRuleFor = (run: SchedulingRun, projectId: string) => {
   return logs.find((log) => log.step === "scope")?.ruleHit ?? "未命中";
 };
 
+/** ruleHit 可能是 "R15"，也可能是 "R15 外部/协同B小额人工配置｜实施细则 §13"，分类只取空格前的规则号。 */
+const frequencyRuleCode = (ruleHit: string) => ruleHit.trim().split(/\s+/)[0] ?? ruleHit;
+
+type ProjectRuleRow = {
+  project: Project;
+  ruleId: string;
+  engineOnsite: number;
+  sampleOnsite: number;
+  engineOffsite: number;
+  sampleOffsite: number;
+};
+
+/** 与「按命中规则归因」同一套逐项数字，导出四类清单时直接复用，不再重跑规则。 */
+const buildProjectRuleRows = (projects: Project[], run: SchedulingRun): ProjectRuleRow[] =>
+  projects.map((project) => ({
+    project,
+    ruleId: frequencyRuleFor(run, project.id),
+    engineOnsite: countTasks(run, project.id, "onsite"),
+    sampleOnsite: project.expectedOnsiteCount ?? 0,
+    engineOffsite: countTasks(run, project.id, "offsite"),
+    sampleOffsite: project.expectedOffsiteCount ?? 0
+  }));
+
 const buildReport = (projects: Project[], run: SchedulingRun) => {
   const totals: Totals = {
     projects: projects.length,
@@ -93,9 +121,10 @@ const buildReport = (projects: Project[], run: SchedulingRun) => {
     hardConflicts: run.audit.hardConflicts
   };
 
+  const projectRows = buildProjectRuleRows(projects, run);
   const byRule = new Map<string, RuleAttribution>();
-  for (const project of projects) {
-    const ruleId = frequencyRuleFor(run, project.id);
+  for (const row of projectRows) {
+    const { ruleId } = row;
     const entry = byRule.get(ruleId) ?? {
       ruleId,
       businessTitle: businessRuleByTechnicalId(ruleId)?.businessTitle ?? "（无业务口径）",
@@ -106,10 +135,10 @@ const buildReport = (projects: Project[], run: SchedulingRun) => {
       sampleOffsite: 0
     };
     entry.projects += 1;
-    entry.engineOnsite += countTasks(run, project.id, "onsite");
-    entry.sampleOnsite += project.expectedOnsiteCount ?? 0;
-    entry.engineOffsite += countTasks(run, project.id, "offsite");
-    entry.sampleOffsite += project.expectedOffsiteCount ?? 0;
+    entry.engineOnsite += row.engineOnsite;
+    entry.sampleOnsite += row.sampleOnsite;
+    entry.engineOffsite += row.engineOffsite;
+    entry.sampleOffsite += row.sampleOffsite;
     byRule.set(ruleId, entry);
   }
 
@@ -131,12 +160,136 @@ const buildReport = (projects: Project[], run: SchedulingRun) => {
 
   return {
     totals,
+    projectRows,
     perRule: [...byRule.values()].sort(
       (a, b) => Math.abs(b.engineOnsite - b.sampleOnsite) - Math.abs(a.engineOnsite - a.sampleOnsite) || a.ruleId.localeCompare(b.ruleId)
     ),
     silent,
     load: [...load.entries()].sort((a, b) => b[1] - a[1])
   };
+};
+
+/** 样表「现场检查次数 = 0」的项目，按 R5 射程 × R15 命中拆成互不重叠的四类。 */
+type GapBucket = "both" | "energy_only" | "r15_only" | "neither";
+
+const GAP_SHEETS: Array<{ bucket: GapBucket; name: string; question: string }> = [
+  {
+    bucket: "both",
+    name: "1-能源豁免与小额人工双因",
+    question: "没安排是因为能源豁免，还是小额敞口的人工判断"
+  },
+  {
+    bucket: "energy_only",
+    name: "2-仅缺能源字段",
+    question: "补齐能源豁免字段后即可判定该不该免现场"
+  },
+  {
+    bucket: "r15_only",
+    name: "3-仅缺小额口径",
+    question: "小额敞口到底查不查，要一条成文口径"
+  },
+  {
+    bucket: "neither",
+    name: "4-需业务逐条说明",
+    question: "规则说该查、实际没查，需逐条说明原因"
+  }
+];
+
+const gapBucketOf = (row: ProjectRuleRow): GapBucket => {
+  const inEnergy = isEnergyExemptionScope(row.project);
+  const hitsR15 = frequencyRuleCode(row.ruleId) === "R15";
+  if (inEnergy && hitsR15) return "both";
+  if (inEnergy) return "energy_only";
+  if (hitsR15) return "r15_only";
+  return "neither";
+};
+
+const toGapExportRow = (row: ProjectRuleRow): WorkbookRow => ({
+  项目编号: row.project.id,
+  客户名称: row.project.customerName ?? row.project.name,
+  融资项目名称: row.project.projectName ?? "",
+  行业: labelMaps.industry[row.project.industry],
+  客户类型: labelMaps.customerType[row.project.customerType],
+  剩余风险敞口: row.project.exposureBalance,
+  命中频次规则: frequencyRuleCode(row.ruleId),
+  引擎排的现场次数: row.engineOnsite,
+  样表的现场次数: row.sampleOnsite,
+  业务答复: "",
+  说明: ""
+});
+
+const buildGapInstructionRows = (counts: Record<GapBucket, number>): WorkbookRow[] => [
+  {
+    栏目: "这张表是什么",
+    内容:
+      "2026 现场检查计划对账差异清单。引擎按制度排出的现场次数，与业务实际发布的样表不一致：现场任务总量差 +77。差值来自样表「现场检查次数 = 0」、但引擎仍认为该查的项目。本表只列出这些项目，按互不重叠的四类分页，请业务在对应页签逐行填写「业务答复」。"
+  },
+  {
+    栏目: GAP_SHEETS[0]!.name,
+    内容: `${counts.both} 个。在 R5 能源豁免射程内（能源行业且敞口 ≤ 3 亿），且命中 R15 小额人工口径。请回答：${GAP_SHEETS[0]!.question}。`
+  },
+  {
+    栏目: GAP_SHEETS[1]!.name,
+    内容: `${counts.energy_only} 个。只在 R5 能源豁免射程内，未命中 R15。补齐能源豁免字段即可判定能否免现场。`
+  },
+  {
+    栏目: GAP_SHEETS[2]!.name,
+    内容: `${counts.r15_only} 个。只命中 R15，不在能源豁免射程内。请给出小额敞口到底查不查的一条成文口径。`
+  },
+  {
+    栏目: GAP_SHEETS[3]!.name,
+    内容: `${counts.neither} 个。既不在 R5 射程内，也未命中 R15。规则说该查、实际没查，需逐条说明。`
+  },
+  {
+    栏目: "怎么填",
+    内容: "每类一个页签。列已按项目铺好，「业务答复」「说明」留空，请逐行填写。不要改项目编号和其他已填列。"
+  },
+  {
+    栏目: "填完回给谁",
+    内容: "填完后回给资产管理部。R15 / 小额口径由资产管理部负责人（徐珺）确认；能源豁免字段由业务补齐后系统可自动判定。"
+  }
+];
+
+const exportGapWorkbook = async (projectRows: ProjectRuleRow[], filePath: string) => {
+  // 样表「现场检查次数 = 0」的 84 个项目；四类按 R5 射程 × R15 互斥切分，不按引擎是否已排任务再筛一层。
+  const gaps = projectRows.filter((row) => row.sampleOnsite === 0);
+  const grouped: Record<GapBucket, ProjectRuleRow[]> = {
+    both: [],
+    energy_only: [],
+    r15_only: [],
+    neither: []
+  };
+  for (const row of gaps) grouped[gapBucketOf(row)].push(row);
+
+  const counts = {
+    both: grouped.both.length,
+    energy_only: grouped.energy_only.length,
+    r15_only: grouped.r15_only.length,
+    neither: grouped.neither.length
+  };
+
+  const sheets: WorkbookSheets = [
+    { name: "填写说明", rows: buildGapInstructionRows(counts) },
+    ...GAP_SHEETS.map((sheet) => ({
+      name: sheet.name,
+      rows: grouped[sheet.bucket]
+        .slice()
+        .sort((a, b) => a.project.id.localeCompare(b.project.id, "zh"))
+        .map(toGapExportRow)
+    }))
+  ];
+
+  fs.mkdirSync(path.dirname(path.resolve(filePath)), { recursive: true });
+  await writeWorkbookFile(sheets, filePath);
+  return counts;
+};
+
+const flagValue = (flag: string) => {
+  const index = process.argv.indexOf(flag);
+  if (index < 0) return undefined;
+  const value = process.argv[index + 1];
+  if (!value || value.startsWith("-")) return undefined;
+  return value;
 };
 
 const printReport = (report: ReturnType<typeof buildReport>, workbookPath: string, availableWeeks: number) => {
@@ -218,6 +371,8 @@ const diffBaseline = (current: Baseline, previous: Baseline) => {
 
 const run = async () => {
   const update = process.argv.includes("--update");
+  const exportRequested = process.argv.includes("--export");
+  const exportPath = exportRequested ? flagValue("--export") ?? path.join("outputs", "对账差异清单.xlsx") : undefined;
   const workbookPath = resolveSampleWorkbook();
   if (!workbookPath) {
     console.log("对账已跳过：未找到 2026 样表。");
@@ -233,6 +388,15 @@ const run = async () => {
 
   const report = buildReport(projects, scheduled);
   printReport(report, workbookPath, availableWeeks(PERIOD.year).length);
+
+  if (exportPath) {
+    const counts = await exportGapWorkbook(report.projectRows, exportPath);
+    const total = counts.both + counts.energy_only + counts.r15_only + counts.neither;
+    console.log(`\n已导出对账差异清单：${exportPath}`);
+    console.log(
+      `  ${GAP_SHEETS[0]!.name} ${counts.both} / ${GAP_SHEETS[1]!.name} ${counts.energy_only} / ${GAP_SHEETS[2]!.name} ${counts.r15_only} / ${GAP_SHEETS[3]!.name} ${counts.neither}，合计 ${total}`
+    );
+  }
 
   const current = toBaseline(report);
   if (update || !fs.existsSync(BASELINE_PATH)) {
