@@ -286,3 +286,23 @@ export const personSchedulingReadiness = (
 export const formatMonthList = (months: number[] | undefined) =>
   months?.length ? months.map((month) => `${month}月`).join("、") : "未配置";
 
+/**
+ * 保存成功后应该进入什么状态——补录队列与抽屉共用同一套判定。
+ * 抽成纯函数以便直接测试：React 状态编排部分由主链路 E2E 覆盖。
+ */
+export const nextPostSaveState = (saved: Project) => {
+  const readiness = projectSchedulingReadiness(saved);
+  const nextRequirement = readiness.fieldRequirements[0] ?? null;
+  if (nextRequirement) {
+    return {
+      nextAction: "continue_fields" as ProjectPostSaveNextAction,
+      nextRequirement,
+      message: `已保存。仍需补充：${readiness.missingFields.join("、")}`
+    };
+  }
+  return {
+    nextAction: "freeze_projects" as ProjectPostSaveNextAction,
+    nextRequirement: null,
+    message: "项目字段已完整，下一步请重新冻结项目池。"
+  };
+};

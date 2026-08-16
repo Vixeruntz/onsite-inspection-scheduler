@@ -128,6 +128,22 @@ export class WorkspaceService {
   private rosterVersionNumber = 1;
   private publishedRuleSet: RuleSet = defaultRuleSet;
   private ruleValidationRun: SchedulingRun | null = null;
+  /** 当前 ruleValidationRun 若由字段编辑自动重算产生，记其 id；规则试算产生的不在此列。 */
+  private autoCandidateRunId: string | null = null;
+  /**
+   * 当前操作人标识。这是「归属」不是「鉴权」——不校验身份、不拦截任何操作，
+   * 只让审计留痕能记录是谁做的。接入企业身份后替换来源即可，链路不用重做。
+   */
+  private operator = "未标识操作人";
+
+  setOperator(operator: string | null | undefined) {
+    const trimmed = operator?.trim();
+    this.operator = trimmed && trimmed.length <= 64 ? trimmed : "未标识操作人";
+  }
+
+  currentOperator() {
+    return this.operator;
+  }
   private ruleDrafts = new Map<string, RuleDecisionDraft>();
   private latestRuleSimulation: RuleSimulationResult | null = null;
   private latestRuleSuggestionBatch: RuleSuggestionBatch | null = null;
@@ -138,7 +154,43 @@ export class WorkspaceService {
   private readonly statePath = process.env.WORKSPACE_STATE_PATH?.trim() || null;
 
   constructor() {
+    this.assertPersistenceConfigured();
     this.loadPersistedState();
+  }
+
+  /**
+   * C3 启动守卫 —— 本期不落 PostgreSQL，全部状态存于单进程内存 + 文件快照，
+   * 因此「快照必须可靠」是这个取舍成立的前提。
+   *
+   * 未配置 WORKSPACE_STATE_PATH 时 persistState() 直接 return：所有修改
+   * 只存在于内存，进程重启即全部消失，且没有任何报错。在 Vercel 这类
+   * 无可写文件系统、多 isolate 的环境上，这正是默认行为。
+   *
+   * 与其静默丢数据，不如拒绝启动。
+   */
+  private assertPersistenceConfigured() {
+    if (process.env.NODE_ENV !== "production") return;
+    if (process.env.ALLOW_EPHEMERAL_WORKSPACE === "true") return;
+    if (!this.statePath) {
+      throw new Error(
+        [
+          "拒绝启动：生产环境未配置 WORKSPACE_STATE_PATH。",
+          "本服务当前不使用数据库，全部数据依赖该路径的文件快照；",
+          "未配置时所有修改仅存于内存，进程重启后会全部丢失。",
+          "请指向一个持久化卷上的路径，例如 WORKSPACE_STATE_PATH=/data/workspace.json。",
+          "确认只是临时演示、可接受重启丢数据时，设置 ALLOW_EPHEMERAL_WORKSPACE=true 跳过本检查。"
+        ].join("\n")
+      );
+    }
+    const targetDir = path.dirname(this.statePath);
+    try {
+      fs.mkdirSync(targetDir, { recursive: true });
+      fs.accessSync(targetDir, fs.constants.W_OK);
+    } catch {
+      throw new Error(
+        `拒绝启动：WORKSPACE_STATE_PATH 所在目录不可写（${targetDir}）。请检查卷挂载与权限。`
+      );
+    }
   }
 
   workspaceSnapshot(): WorkspaceSnapshot {
@@ -391,6 +443,29 @@ export class WorkspaceService {
     };
   }
 
+  /**
+   * 不变式③：主视图必须能区分「当前展示的候选」与「最近一次发布的方案」。
+   * 两者不一致时返回差异描述，供界面提示；一致或从未发布时返回 null。
+   */
+  private publishedDivergence() {
+    const published = this.listRuns("official")
+      .filter((run) => run.publishedAt && (run.status === "published" || run.status === "archived"))
+      .sort((a, b) => (b.publishedAt ?? "").localeCompare(a.publishedAt ?? ""))[0];
+    if (!published) return null;
+    const candidate = this.publishCandidateRun();
+    if (candidate.id === published.id) return null;
+    const manualOf = (run: SchedulingRun) => run.tasks.filter((task) => task.status === "manual_needed").length;
+    return {
+      publishedRunId: published.id,
+      publishedAt: published.publishedAt ?? null,
+      publishedStatus: published.status,
+      candidateRunId: candidate.id,
+      taskDelta: candidate.tasks.length - published.tasks.length,
+      manualDelta: manualOf(candidate) - manualOf(published),
+      overrideDelta: (candidate.audit.manualOverrides ?? 0) - (published.audit.manualOverrides ?? 0)
+    };
+  }
+
   summary() {
     const current = this.workspace.currentRun;
     const publishCandidateRun = this.publishCandidateRun();
@@ -400,6 +475,7 @@ export class WorkspaceService {
       people: this.workspace.people,
       currentRun: current,
       publishCandidateRun,
+      publishedDivergence: this.publishedDivergence(),
       asset7Run: this.workspace.asset7Run,
       officialRuns: this.listRuns("official"),
       ruleset: this.publishedRuleSet,
@@ -1164,25 +1240,6 @@ export class WorkspaceService {
     return this.workspace.people.filter((person) => ids.has(person.id));
   }
 
-  copyRuleset(year = 2026) {
-    const planning = this.planningYear(year);
-    return {
-      ...planning.ruleset,
-      id: `${planning.ruleset.id}-draft-${year}`,
-      version: `${planning.ruleset.version}-draft-${year}`,
-      status: "draft" as const,
-      sourceNote: `${planning.ruleset.sourceNote}；复制为 ${year} 年度草稿`
-    };
-  }
-
-  publishRuleset(year = 2026, rulesetId: string) {
-    const planning = this.planningYear(year);
-    if (planning.ruleReport.ruleGap > 0) {
-      throw new BadRequestException(`Ruleset ${rulesetId} has ${planning.ruleReport.ruleGap} RULE_GAP items`);
-    }
-    return planning.ruleReport;
-  }
-
   listRuns(runType?: SchedulingRun["runType"]) {
     return [...this.runs.values()]
       .filter((run) => (runType ? run.runType === runType : true))
@@ -1224,6 +1281,7 @@ export class WorkspaceService {
         runType,
         planCycle,
         ruleset: this.publishedRuleSet,
+        createdBy: this.operator,
         now: new Date().toISOString()
       }
     );
@@ -1241,9 +1299,16 @@ export class WorkspaceService {
 
   publishRun(id: string) {
     const run = this.requireRun(id);
-    const published = publish(run);
+    const published = publish(run, this.operator);
     this.runs.set(id, published);
     this.workspace.currentRun = published;
+    // 发布即以已发布方案为准：丢弃在此之前累积的自动候选，
+    // 否则刚发布就会立刻显示「候选与已发布不一致」的提示。
+    if (this.autoCandidateRunId) {
+      if (this.ruleValidationRun?.id === this.autoCandidateRunId) this.ruleValidationRun = null;
+      this.runs.delete(this.autoCandidateRunId);
+      this.autoCandidateRunId = null;
+    }
     this.rebuildPlanning();
     return published;
   }
@@ -1293,7 +1358,7 @@ export class WorkspaceService {
   overrideTask(id: string, taskId: string, body: { field: "assigneeId" | "scheduledDate" | "manualDisposition" | "checkType"; value: string | null; reason: string }) {
     const run = this.requireRun(id);
     this.assertRunEditable(run);
-    const overridden = overrideDecision(run, taskId, body.field, body.value, body.reason);
+    const overridden = overrideDecision(run, taskId, body.field, body.value, body.reason, this.operator);
     const next =
       body.field === "assigneeId"
         ? {
@@ -1402,13 +1467,24 @@ export class WorkspaceService {
     const tagLibrary = this.effectiveTagLibrary();
     this.workspace.projects = this.workspace.projects.map((project) => syncProjectTags(project, tagLibrary));
     this.workspace.people = this.workspace.people.map((person) => syncPersonTags(person, tagLibrary));
-    if (!this.ruleValidationRun) this.refreshCurrentCandidateRun();
+    // 只有「自动候选」可以被字段编辑重算；规则试算产生的 run 归规则维护流程管理，不能被覆盖。
+    if (!this.ruleValidationRun || this.ruleValidationRun.id === this.autoCandidateRunId) {
+      this.refreshCurrentCandidateRun();
+    }
     this.rebuildPlanning();
   }
 
+  /**
+   * 字段编辑后重算「候选」排期。
+   *
+   * 三条不变式（回归测试见 workspace.service.spec.ts）：
+   * ① 永不触碰 workspace.currentRun —— 已发布/已归档方案不会被静默替换；
+   * ② 候选固定为 what_if —— official 只能由用户显式生成；
+   * ③ 原地替换上一份自动候选 —— runs 不再无界累积。
+   */
   private refreshCurrentCandidateRun() {
-    const current = this.workspace.currentRun;
-    const planCycle = current.planCycle ?? "annual";
+    const basis = this.publishCandidateRun();
+    const planCycle = basis.planCycle ?? "annual";
     const selectedProjects = this.projectsForPlanCycle(planCycle, this.workspace.planningYear.year);
     const run = generateRun(
       { year: this.workspace.planningYear.year, scope: "full_year" },
@@ -1416,13 +1492,17 @@ export class WorkspaceService {
       {
         people: this.workspace.people,
         assigneePoolMode: this.workspace.planningYear.rosterVersion.poolMode,
-        runType: current.runType,
+        runType: "what_if",
         planCycle,
         ruleset: this.publishedRuleSet,
         now: new Date().toISOString()
       }
     );
-    this.workspace.currentRun = run;
+    if (this.autoCandidateRunId && this.autoCandidateRunId !== run.id) {
+      this.runs.delete(this.autoCandidateRunId);
+    }
+    this.ruleValidationRun = run;
+    this.autoCandidateRunId = run.id;
     this.runs.set(run.id, run);
   }
 

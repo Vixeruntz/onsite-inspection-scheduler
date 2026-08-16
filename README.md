@@ -20,6 +20,24 @@ npm run dev:web
 npm run dev:api
 ```
 
+## 部署硬约束（先读这一节）
+
+本服务**当前不使用数据库**，全部状态存于单进程内存 + 一份文件快照。
+由此产生两条不可绕过的约束：
+
+1. **必须单实例部署，且不得水平扩容。** 多副本会各持一份状态，导致数据分叉且无任何报错。
+2. **必须配置 `WORKSPACE_STATE_PATH` 指向持久化卷上的路径。** 未配置时所有修改仅存于内存，
+   进程重启后全部消失。生产环境下服务会**拒绝启动**并说明原因
+   （确属临时演示可用 `ALLOW_EPHEMERAL_WORKSPACE=true` 跳过）。
+
+因此**生产环境请使用 `docker-compose` 单容器 + 卷**（见下方 Docker 一节）。
+Vercel / Cloudflare 属于多 isolate、文件系统不可写的环境，
+**仅适合演示，不能承载真实数据**。
+
+改用 PostgreSQL 的触发条件：出现第二个并发使用者、需要多副本、
+快照超过 50 MB、落盘阻塞超过 100 ms，或审计要求数据库级 append-only 保证。
+`prisma/schema.prisma` 已备好，届时按其迁移即可。
+
 ## Lovable / 云部署说明
 
 这是一个 npm workspaces monorepo：
@@ -29,7 +47,8 @@ npm run dev:api
 - 排期算法与规则引擎：`packages/scheduler`
 - 共享业务类型：`packages/domain`
 
-当前线上版本已把核心 API 通过 Next.js Route Handler 内置到 Web 应用里，因此云部署时优先部署 `apps/web` 即可。
+当前线上版本已把核心 API 通过 Next.js Route Handler 内置到 Web 应用里，因此部署 `apps/web` 即可。
+注意：以下云平台方案受上方「部署硬约束」限制，仅适合演示。
 
 推荐构建命令：
 
@@ -77,7 +96,8 @@ PORT=4001 npm run start:api
 - 年度准备：展示项目、人员、规则三项 readiness gate；项目/人员通过、规则存在待补全业务口径时只允许沙盘，正式排期禁用。
 - 项目维护：默认工作区内置 50 条合成演示项目（`端到端测试数据包.xlsx`），覆盖 T01–T50 各类业务场景；真实数据通过导入 Excel 进入年度项目池，并生成差异清单和冻结快照。
 - 人员维护：按人员版本维护有效期、专项标签、长期归属与 `sampleMaintainers / asset5 / asset7 / all26` 场景。
-- 规则维护：复制已发布规则为年度草稿，跑覆盖审计；待补全业务口径继续阻断正式发布。当前规则集里只剩 `P5`（集团存量数据缺口）会阻断发布。
+- 规则维护：对当前方案真实命中的口径缺口生成草稿、试算影响并提交纳入；待补全业务口径继续阻断正式发布，底层仍保留 `RULE_GAP` 供执行审计。当前规则集里只剩 `P5`（集团存量数据缺口）会阻断发布。
+  - 注：整套规则集的年度版本化（复制为草稿 / 发布新版本）**尚未实现**，当前规则集随代码发布。
 - 业务规则顺序：规则维护页默认用业务语言展示“是否纳入计划 → 特殊要求 → 风险优先 → 客户类型 → 行业/集团专项 → 敞口分档 → 待明确口径”，并绑定制度依据。
 
 ## 现场与非现场是两条独立的频次轴
@@ -120,7 +140,8 @@ export WORKSPACE_UI_PASSWORD=$(openssl rand -hex 16)    # 浏览器界面共享�
 - **要同时保护接口并让界面可用，必须同时配置 `WORKSPACE_ACCESS_TOKEN` 和 `WORKSPACE_UI_PASSWORD`。** 只开令牌、不配口令时，浏览器没有令牌可带，取数会 401，口令门也未启用。
 - 浏览器输入一次共享口令后，服务端签发 `httpOnly` + `SameSite=Strict` 的会话 cookie（生产再加 `Secure`）。cookie 里只有过期时间与 HMAC 签名，**不含访问令牌**，页面脚本也读不到。
 - 脚本、`verify:runtime`、外部系统继续用请求头令牌，不必也不应使用口令。
-- **这是共享口令，不认人。** 排期的 `createdBy` 仍是占位值、`reviewedBy` 仍不写入。制定人/审批人留痕要等企业 SSO。
+- **这是共享口令，不做身份认证。** 口令只回答「能不能进」，不回答「你是谁」。
+- 操作人另走一条独立链路：界面工具栏的「操作人」栏随每次写操作发送 `x-operator` 头，服务端记入 `createdBy` / `reviewedBy` / 人工调整留痕。**它是归属，不是鉴权**——填什么都不影响权限，只影响审计记录。接入企业身份后把来源从输入框换成登录态即可，链路不变。
 
 ## 单副本约束
 
@@ -211,8 +232,6 @@ GET /rules/availability
 - `GET /planning-years/2026/projects/diff`
 - `POST /planning-years/2026/projects/freeze`
 - `POST /planning-years/2026/people/versions`
-- `POST /planning-years/2026/rulesets/copy-from`
-- `POST /planning-years/2026/rulesets/{id}/publish`
 - `POST /planning-years/2026/runs/generate`
 - `GET /rules/business-ordering`
 - `GET /rules/evidence-library`

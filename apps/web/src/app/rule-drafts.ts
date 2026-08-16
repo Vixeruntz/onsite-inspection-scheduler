@@ -46,11 +46,16 @@ export type RuleSubmitResult = {
   readiness: ReadinessGate | undefined;
 };
 
+/**
+ * 两个宿主的错误结构不同：NestJS 放在 message，Next 路由处理器放在 error。
+ * 只认其中一个，另一边的报错就会以原始 JSON 字符串直接显示给用户。
+ */
 export const readableApiError = (message: string) => {
   try {
-    const parsed = JSON.parse(message) as { message?: string | string[] };
-    if (Array.isArray(parsed.message)) return parsed.message.join("；");
-    if (parsed.message) return parsed.message;
+    const parsed = JSON.parse(message) as { message?: string | string[]; error?: string | string[] };
+    const candidate = parsed.message ?? parsed.error;
+    if (Array.isArray(candidate)) return candidate.join("；");
+    if (typeof candidate === "string" && candidate.trim()) return candidate;
   } catch {
     return message;
   }

@@ -236,6 +236,17 @@ export const getViewMeta = (view: View, run: SchedulingRun) =>
 
 export const useWorkspaceSummary = () => {
   const [data, setData] = useState<WorkspaceSummary>(fallbackSummary);
+  // 操作人标识：归属而非鉴权。共享口令认不出人，这一栏让审计留痕至少记下是谁做的。
+  // 接入企业身份后把来源换成登录态即可，链路不变。
+  const [operator, setOperator] = useState("");
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    setOperator(window.localStorage.getItem("inspection.operator") ?? "");
+  }, []);
+  const updateOperator = (next: string) => {
+    setOperator(next);
+    if (typeof window !== "undefined") window.localStorage.setItem("inspection.operator", next);
+  };
   const [loading, setLoading] = useState(true);
   const [needsPassword, setNeedsPassword] = useState(false);
   const [message, setMessage] = useState("正在连接后台业务数据");
@@ -293,15 +304,11 @@ export const useWorkspaceSummary = () => {
 
   const request = async <T = unknown,>(path: string, options: RequestInit = {}) => {
     const isFormData = typeof FormData !== "undefined" && options.body instanceof FormData;
-    const response = await fetch(workspaceUrl(path), {
-      ...options,
-      headers: isFormData
-        ? options.headers
-        : {
-            "Content-Type": "application/json",
-            ...(options.headers ?? {})
-          }
-    });
+    const headers = new Headers(options.headers as HeadersInit | undefined);
+    if (!isFormData && !headers.has("Content-Type")) headers.set("Content-Type", "application/json");
+    // HTTP 头按 latin-1 传输，中文姓名直接写入会变成乱码，因此百分号编码。服务端解回来。
+    if (operator) headers.set("x-operator", encodeURIComponent(operator));
+    const response = await fetch(workspaceUrl(path), { ...options, headers });
     if (!response.ok) {
       if (workspaceLoadFailure(response.status) === "needsPassword") setNeedsPassword(true);
       const text = await response.text();
@@ -317,6 +324,6 @@ export const useWorkspaceSummary = () => {
     void refresh();
   }, []);
 
-  return { data, loading, needsPassword, message, refresh, request, logout };
+  return { data, loading, needsPassword, message, refresh, request, logout, operator, updateOperator };
 };
 

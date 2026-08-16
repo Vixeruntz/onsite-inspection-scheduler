@@ -28,6 +28,16 @@ type ExpressLikeRequest = {
  * and admin guard lives there so this controller and the Next.js route handler in
  * `apps/web` cannot drift apart. Add routes to the table, not here.
  */
+/** HTTP 头按 latin-1 传输，中文操作人名需解码。 */
+const decodeOperator = (raw: string | null | undefined) => {
+  if (!raw) return null;
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    return raw;
+  }
+};
+
 @Controller()
 export class RunsController {
   constructor(@Inject(WorkspaceService) private readonly workspace: WorkspaceService) {}
@@ -36,7 +46,7 @@ export class RunsController {
     method: RouteMethod,
     request: ExpressLikeRequest,
     body: unknown,
-    headers: { authorization?: string | null; token?: string | null },
+    headers: { authorization?: string | null; token?: string | null; operator?: string | null },
     file?: RouteUploadedFile
   ) {
     const url = new URL(request.originalUrl ?? request.url, "http://127.0.0.1");
@@ -46,6 +56,9 @@ export class RunsController {
 
     const access = authorizeRoute(match.route, headers);
     if (!access.allowed) throw new UnauthorizedException(access.reason);
+
+    // 操作人标识：归属而非鉴权，仅用于审计留痕。写操作才记，GET 不改数据。
+    if (method !== "GET") this.workspace.setOperator(decodeOperator(headers.operator));
 
     return match.route.handler({
       service: this.workspace,
@@ -74,9 +87,10 @@ export class RunsController {
     @Body() body: unknown,
     @Headers("authorization") authorization?: string,
     @Headers("x-workspace-token") token?: string,
+    @Headers("x-operator") operator?: string,
     @UploadedFile() file?: RouteUploadedFile
   ) {
-    return this.dispatch("POST", request, body, { authorization, token }, file);
+    return this.dispatch("POST", request, body, { authorization, token, operator }, file);
   }
 
   @Patch("*")
@@ -84,8 +98,9 @@ export class RunsController {
     @Req() request: ExpressLikeRequest,
     @Body() body: unknown,
     @Headers("authorization") authorization?: string,
-    @Headers("x-workspace-token") token?: string
+    @Headers("x-workspace-token") token?: string,
+    @Headers("x-operator") operator?: string
   ) {
-    return this.dispatch("PATCH", request, body, { authorization, token });
+    return this.dispatch("PATCH", request, body, { authorization, token, operator });
   }
 }

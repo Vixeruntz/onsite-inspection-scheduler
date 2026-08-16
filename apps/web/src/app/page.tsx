@@ -551,7 +551,7 @@ function LoadingShell() {
 }
 
 export default function Home() {
-  const { data, loading, needsPassword, message, request, refresh, logout } = useWorkspaceSummary();
+  const { data, loading, needsPassword, message, request, refresh, logout, operator, updateOperator } = useWorkspaceSummary();
   const [view, setView] = useState<View>("readiness");
   const [sessionUnlocked, setSessionUnlocked] = useState(false);
   const [routeState, setRouteState] = useState<RouteState>({});
@@ -683,6 +683,22 @@ export default function Home() {
             <p>{meta.subtitle}｜{loading ? "正在加载" : message}</p>
           </div>
           <div className="toolbar">
+            <label className="operator-field">
+              <span>操作人</span>
+              <input
+                aria-label="操作人标识，用于审计留痕"
+                list="operator-suggestions"
+                onChange={(event) => updateOperator(event.target.value)}
+                placeholder="填写姓名或工号"
+                title="仅用于审计留痕记录是谁做的，不做权限校验"
+                value={operator}
+              />
+              <datalist id="operator-suggestions">
+                {data.people.map((person) => (
+                  <option key={person.id} value={person.name} />
+                ))}
+              </datalist>
+            </label>
             {sessionUnlocked ? (
               <button
                 className="button"

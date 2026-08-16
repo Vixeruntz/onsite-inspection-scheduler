@@ -27,9 +27,8 @@ describe("workspace route table", () => {
     expect(matchRoute("GET", segmentsOf("runs/run_1"))?.route.path).toBe("runs/:id");
     expect(matchRoute("POST", segmentsOf("runs/generate"))?.route.path).toBe("runs/generate");
     expect(matchRoute("POST", segmentsOf("projects/bulk-tags"))?.route.path).toBe("projects/bulk-tags");
-    expect(matchRoute("POST", segmentsOf("planning-years/2026/rulesets/copy-from"))?.route.path).toBe(
-      "planning-years/:year/rulesets/copy-from"
-    );
+    // 规则集年度版本化尚未实现，对应路由已随门面实现一并移除。
+    expect(matchRoute("POST", segmentsOf("planning-years/2026/rulesets/copy-from"))).toBeNull();
   });
 
   it("keeps method and arity separate so lookups do not bleed across verbs", () => {

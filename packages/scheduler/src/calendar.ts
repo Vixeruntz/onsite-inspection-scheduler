@@ -62,14 +62,28 @@ export const china2026HolidayCalendar = createHolidayCalendar(
 );
 
 /**
- * Holiday calendars are per-year data published annually by the State Council.
- * Scheduling a year with no registered calendar is a data problem, not something
- * to paper over: silently reusing another year's holidays would place onsite
- * weeks across real holidays without any warning.
+ * 节假日日历是按年发布的数据（国务院每年公布），不是可以推导的规则。
+ *
+ * 排一个没有登记日历的年度是数据缺口，不能兜底：静默沿用别的年度会把现场检查
+ * 排进真实的法定节假日，且不产生任何告警。因此这里只抛错，不回退。
  */
 const holidayCalendarsByYear = new Map<number, HolidayCalendar>([
   [china2026HolidayCalendar.year, china2026HolidayCalendar]
 ]);
+
+/** 缺少某年日历时抛出。带上 year，调用方可以据此提示「去补哪一年」而不是笼统报错。 */
+export class MissingHolidayCalendarError extends Error {
+  readonly year: number;
+
+  constructor(year: number) {
+    super(
+      `缺少 ${year} 年法定节假日日历，无法排期。已登记年份：${supportedHolidayCalendarYears().join("、") || "无"}。` +
+        "请先在年度准备中补充该年度的法定节假日与调休补班。"
+    );
+    this.name = "MissingHolidayCalendarError";
+    this.year = year;
+  }
+}
 
 export const registerHolidayCalendar = (calendar: HolidayCalendar) => {
   holidayCalendarsByYear.set(calendar.year, calendar);
@@ -80,16 +94,19 @@ export const unregisterHolidayCalendar = (year: number) => holidayCalendarsByYea
 
 export const supportedHolidayCalendarYears = () => [...holidayCalendarsByYear.keys()].sort((a, b) => a - b);
 
+/** supportedHolidayCalendarYears 的别名，两条工作线各自用了一个名字，都保留以免调用方大面积改名。 */
+export const listHolidayCalendarYears = supportedHolidayCalendarYears;
+
 export const hasHolidayCalendar = (year: number) => holidayCalendarsByYear.has(year);
 
-export const holidayCalendarFor = (year: number): HolidayCalendar => {
+export const resolveHolidayCalendar = (year: number): HolidayCalendar => {
   const calendar = holidayCalendarsByYear.get(year);
-  if (calendar) return calendar;
-  throw new Error(
-    `缺少 ${year} 年法定节假日日历，无法排期。已登记年份：${supportedHolidayCalendarYears().join("、") || "无"}。` +
-      "请先通过 registerHolidayCalendar 登记该年度的节假日和调休安排。"
-  );
+  if (!calendar) throw new MissingHolidayCalendarError(year);
+  return calendar;
 };
+
+/** resolveHolidayCalendar 的别名，理由同 listHolidayCalendarYears。 */
+export const holidayCalendarFor = resolveHolidayCalendar;
 
 export const addDays = (date: Date, days: number) => {
   const result = new Date(date);
@@ -136,7 +153,7 @@ export const isCompleteWorkWeek = (mondayIso: string, calendar: HolidayCalendar)
   return true;
 };
 
-export const availableWeeks = (year: number, calendar: HolidayCalendar = holidayCalendarFor(year)) =>
+export const availableWeeks = (year: number, calendar: HolidayCalendar = resolveHolidayCalendar(year)) =>
   eachMonday(year).filter((monday) => isCompleteWorkWeek(monday, calendar));
 
 export const monthOf = (isoDate: string) => parseIsoDate(isoDate).getMonth() + 1;

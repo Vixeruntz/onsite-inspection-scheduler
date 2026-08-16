@@ -163,12 +163,9 @@ export const workspaceRoutes: RouteDefinition[] = [
     path: "planning-years/:year/people/versions/confirm",
     handler: (r) => r.service.confirmRosterVersion(year(r))
   },
-  { method: "POST", path: "planning-years/:year/rulesets/copy-from", handler: (r) => r.service.copyRuleset(year(r)) },
-  {
-    method: "POST",
-    path: "planning-years/:year/rulesets/:rulesetId/publish",
-    handler: (r) => r.service.publishRuleset(year(r), param(r, "rulesetId"))
-  },
+  // 规则集年度版本化尚未实现：原先这里有 rulesets/copy-from 与 rulesets/:id/publish 两条路由，
+  // 但它们背后的 copyRuleset 返回凭空拼出的草稿对象、publishRuleset 只是回读报告，都不落地任何东西。
+  // 门面接口比没有接口更糟——调用方会以为版本化已经生效。要做时连同持久化一起补。
   {
     method: "POST",
     path: "planning-years/:year/runs/generate",

@@ -18,7 +18,7 @@ import { nanoid } from "nanoid";
 import { createAuditReport } from "./audit.js";
 import {
   availableWeeks,
-  holidayCalendarFor,
+  resolveHolidayCalendar,
   type HolidayCalendar,
   daysApart,
   endOfFiveWorkdayWindow,
@@ -432,7 +432,7 @@ export const generateRun = (
   const groupCounts = buildGroupMemberCounts(projects);
   // 制度第八条：检查计划以客户为检查单位。频次在客户层面判定，任务落到代表项目上。
   const customers = buildCustomerIndex(projects);
-  const calendar = holidayCalendarFor(period.year);
+  const calendar = resolveHolidayCalendar(period.year);
   const weeks = availableWeeks(period.year, calendar);
   const logs: DecisionLog[] = [];
   const tasks: Task[] = [];
@@ -1016,7 +1016,7 @@ export const generateRun = (
   };
 };
 
-export const publish = (run: SchedulingRun): SchedulingRun => {
+export const publish = (run: SchedulingRun, reviewedBy?: string): SchedulingRun => {
   if (!run.audit.publishable) {
     throw new Error("方案存在 RULE_GAP 或硬冲突，不能发布");
   }
@@ -1025,7 +1025,7 @@ export const publish = (run: SchedulingRun): SchedulingRun => {
     ...run,
     reviewStatus: "reviewed",
     reviewedAt: now,
-    reviewedBy: "业务审核岗",
+    reviewedBy: reviewedBy ?? "业务审核岗",
     status: "published",
     publishedAt: now
   };
@@ -1089,7 +1089,7 @@ export const overrideDecision = (
     },
     now
   );
-  const conflicts = validateTasks(run.id, nextTasks, holidayCalendarFor(run.planPeriod.year));
+  const conflicts = validateTasks(run.id, nextTasks, resolveHolidayCalendar(run.planPeriod.year));
   const decisionLogs = [...run.decisionLogs, overrideLog];
   linkDecisionChains(decisionLogs);
   return {
@@ -1164,7 +1164,7 @@ export const adjustProjectTaskCount = (
     },
     now
   );
-  const conflicts = validateTasks(run.id, nextTasks, holidayCalendarFor(run.planPeriod.year));
+  const conflicts = validateTasks(run.id, nextTasks, resolveHolidayCalendar(run.planPeriod.year));
   const decisionLogs = [...run.decisionLogs, overrideLog];
   linkDecisionChains(decisionLogs);
   return {

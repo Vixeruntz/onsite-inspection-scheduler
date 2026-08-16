@@ -47,6 +47,16 @@ const readUploadedFile = async (request: Request): Promise<UploadedFile | undefi
   };
 };
 
+/** 操作人标识：归属而非鉴权，仅用于审计留痕。HTTP 头按 latin-1 传输，中文名需解码。 */
+const decodeOperator = (raw: string | null) => {
+  if (!raw) return null;
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    return raw;
+  }
+};
+
 const dispatch = async (request: Request, context: RouteContext, method: RouteMethod) => {
   try {
     const segments = (await context.params).path ?? [];
@@ -56,6 +66,9 @@ const dispatch = async (request: Request, context: RouteContext, method: RouteMe
     // 先看界面会话，再走请求头令牌。脚本路径完全不变。
     const access = authorizeRequest(request, match.route);
     if (!access.allowed) return json({ error: access.reason }, access.status);
+
+    // 写操作才记操作人：GET 不改数据，没有留痕可言。
+    if (method !== "GET") workspaceService().setOperator(decodeOperator(request.headers.get("x-operator")));
 
     const payload = match.route.multipart
       ? { body: undefined, file: await readUploadedFile(request) }
