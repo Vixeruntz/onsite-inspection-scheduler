@@ -25,3 +25,4 @@ export * from "./sample-data.js";
 export * from "./task-placer.js";
 export * from "./tags.js";
 export * from "./tag-coverage.js";
+export * from "./workbook.js";

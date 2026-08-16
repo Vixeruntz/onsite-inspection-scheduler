@@ -1,10 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
-import * as XLSX from "xlsx";
 import { labelMaps, type Person, type Project, type SchedulingRun, type Task } from "../packages/domain/src/index.js";
-import { createAcceptanceFixture, createIssueBoard, generateRun, syncProjectTags } from "../packages/scheduler/src/index.js";
-
-type WorkbookRow = Record<string, string | number | boolean | null>;
+import { createAcceptanceFixture, createIssueBoard, generateRun, syncProjectTags, writeWorkbookFile, type WorkbookRow } from "../packages/scheduler/src/index.js";
 
 const outputDir = path.resolve("outputs");
 const workbookPath = path.join(outputDir, "端到端测试数据包.xlsx");
@@ -428,11 +425,7 @@ const coverageRows: WorkbookRow[] = [
   { 覆盖维度: "人工规则", 数据编号: "T43/T44", 说明: "预警客户进入人工确认，资产部酌情增减命中 P7。" }
 ];
 
-const appendSheet = (workbook: XLSX.WorkBook, rows: WorkbookRow[], name: string) => {
-  XLSX.utils.book_append_sheet(workbook, XLSX.utils.json_to_sheet(rows), name);
-};
-
-const main = () => {
+const main = async () => {
   const fixture = createFiftyProjectFixture();
   const run = generateRun(period, fixture.projects, {
     people: fixture.people,
@@ -440,27 +433,28 @@ const main = () => {
     now
   });
   const expectedRows = buildExpectedRows(fixture.projects, run);
-  const workbook = XLSX.utils.book_new();
-  appendSheet(workbook, fixture.projects.map(projectToImportRow), "项目数据");
-  appendSheet(workbook, fixture.people.map(personToRow), "人员数据");
-  appendSheet(workbook, expectedRows, "预期规则结果");
-  appendSheet(workbook, coverageRows, "覆盖说明");
-  appendSheet(
-    workbook,
-    [
-      { 项目: "用途", 内容: "用于端到端验证项目、人员、规则、排期、导出闭环。" },
-      { 项目: "导入说明", 内容: "第一张表“项目数据”可用于项目维护页导入；后续表用于业务复核。" },
-      { 项目: "项目数", 内容: fixture.projects.length },
-      { 项目: "人员数", 内容: fixture.people.length },
-      { 项目: "规则阻断", 内容: run.audit.ruleGap },
-      { 项目: "待人工", 内容: run.audit.pendingManual },
-      { 项目: "硬冲突", 内容: run.audit.hardConflicts }
-    ],
-    "使用说明"
-  );
-
   fs.mkdirSync(outputDir, { recursive: true });
-  XLSX.writeFile(workbook, workbookPath);
+  await writeWorkbookFile(
+    [
+      { name: "项目数据", rows: fixture.projects.map(projectToImportRow) },
+      { name: "人员数据", rows: fixture.people.map(personToRow) },
+      { name: "预期规则结果", rows: expectedRows },
+      { name: "覆盖说明", rows: coverageRows },
+      {
+        name: "使用说明",
+        rows: [
+          { 项目: "用途", 内容: "用于端到端验证项目、人员、规则、排期、导出闭环。" },
+          { 项目: "导入说明", 内容: "第一张表“项目数据”可用于项目维护页导入；后续表用于业务复核。" },
+          { 项目: "项目数", 内容: fixture.projects.length },
+          { 项目: "人员数", 内容: fixture.people.length },
+          { 项目: "规则阻断", 内容: run.audit.ruleGap },
+          { 项目: "待人工", 内容: run.audit.pendingManual },
+          { 项目: "硬冲突", 内容: run.audit.hardConflicts }
+        ]
+      }
+    ],
+    workbookPath
+  );
   fs.writeFileSync(
     jsonPath,
     `${JSON.stringify(
@@ -482,4 +476,4 @@ const main = () => {
   console.log(`Created ${jsonPath}`);
 };
 
-main();
+void main();

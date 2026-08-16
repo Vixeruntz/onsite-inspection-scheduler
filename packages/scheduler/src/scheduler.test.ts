@@ -1,5 +1,4 @@
 import { describe, expect, it } from "vitest";
-import * as XLSX from "xlsx";
 import type { Person, Project } from "@inspection/domain";
 import { createAcceptanceFixture } from "./acceptance-fixtures.js";
 import { runToWorkbook } from "./exporter.js";
@@ -597,9 +596,7 @@ describe("scheduler pipeline", () => {
     const target = run.tasks.find((task) => task.checkType === "onsite" && task.scheduledDate)!;
     const adjusted = overrideDecision(run, target.id, "scheduledDate", "2026-08-03", "验收：人工改期");
 
-    const scheduleRows = XLSX.utils.sheet_to_json<Record<string, string>>(
-      runToWorkbook(adjusted, { projects: fixture.projects }).Sheets["正式排期"]!
-    );
+    const scheduleRows = runToWorkbook(adjusted, { projects: fixture.projects }).find((sheet) => sheet.name === "正式排期")?.rows ?? [];
     const movedRow = scheduleRows.find((row) => row.项目编号 === target.projectId && row.开始日期 === "2026-08-03");
     expect(movedRow?.排期来源).toBe("人工调整");
     expect(movedRow?.待人工处理).toBe("否");

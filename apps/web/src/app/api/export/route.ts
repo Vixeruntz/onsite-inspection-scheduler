@@ -1,6 +1,5 @@
-import { runToWorkbook } from "@inspection/scheduler";
+import { runToWorkbook, workbookToBuffer } from "@inspection/scheduler";
 import type { Project, SchedulingRun } from "@inspection/domain";
-import * as XLSX from "xlsx";
 
 export const dynamic = "force-dynamic";
 
@@ -54,8 +53,7 @@ export const GET = async (request: Request) => {
   if (!run) return jsonError("当前页面方案已变化，请刷新后重新导出", 409);
 
   try {
-    const workbook = runToWorkbook(run, { projects: workspace.projects });
-    const buffer = XLSX.write(workbook, { type: "buffer", bookType: "xlsx" }) as Buffer;
+    const buffer = await workbookToBuffer(runToWorkbook(run, { projects: workspace.projects }));
     const filename = `现场检查排期报告-${run.planPeriod.year}-${formatTimestamp()}.xlsx`;
     return new Response(new Uint8Array(buffer), {
       headers: {

@@ -226,7 +226,7 @@ const run = async () => {
     return;
   }
 
-  const projects = importProjectsFromXlsx(workbookPath, { desensitize: false, year: PERIOD.year });
+  const projects = await importProjectsFromXlsx(workbookPath, { desensitize: false, year: PERIOD.year });
   const people = buildPeopleFromProjects(projects);
   const scheduled = generateRun(PERIOD, projects, { people, assigneePoolMode: "sampleMaintainers", now: NOW });
   const { availableWeeks } = await import("@inspection/scheduler");

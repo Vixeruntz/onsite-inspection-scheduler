@@ -705,13 +705,13 @@ export class WorkspaceService {
     return this.planningYear(year).projectChangeSet;
   }
 
-  importProjects(year = 2026, file?: { originalname: string; buffer: Uint8Array; mimetype?: string; size?: number }) {
+  async importProjects(year = 2026, file?: { originalname: string; buffer: Uint8Array; mimetype?: string; size?: number }) {
     if (!file) return this.planningYear(year).projectBatch;
     const filename = this.normalizeUploadedFilename(file.originalname);
     if (!filename.toLowerCase().endsWith(".xlsx")) {
       throw new BadRequestException("请上传 .xlsx 格式的年度项目表");
     }
-    const importedProjects = importProjectsFromXlsxBuffer(file.buffer, { desensitize: false, year });
+    const importedProjects = await importProjectsFromXlsxBuffer(file.buffer, { desensitize: false, year });
     if (!importedProjects.length) {
       throw new BadRequestException("未识别到可导入的项目数据");
     }

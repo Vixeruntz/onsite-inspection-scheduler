@@ -1,6 +1,5 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
-import * as XLSX from "xlsx";
 import {
   applyRuleDecisionDrafts,
   createAcceptanceFixture,
@@ -12,8 +11,10 @@ import {
   generateRuleSuggestions,
   generateRun,
   overrideDecision,
+  readWorkbookSheets,
   runToWorkbook,
-  syncProjectTags
+  syncProjectTags,
+  workbookToBuffer
 } from "../packages/scheduler/src/index.js";
 import type { Project, SchedulingRun, TagDefinition, Task } from "@inspection/domain";
 
@@ -195,9 +196,9 @@ const optionalWebExportCheck = async (checks: AcceptanceCheck[]) => {
     const candidate = workspace.publishCandidateRun ?? workspace.currentRun;
     const response = await fetch(`${webBase}/api/export`, { signal: AbortSignal.timeout(4_000) });
     const bytes = await response.arrayBuffer();
-    const workbook = XLSX.read(bytes, { type: "array" });
-    const summaryRows = XLSX.utils.sheet_to_json<Record<string, string | number>>(workbook.Sheets["发布摘要"]!);
-    const scheduleRows = XLSX.utils.sheet_to_json<Record<string, string | number>>(workbook.Sheets["正式排期"]!);
+    const workbook = await readWorkbookSheets(new Uint8Array(bytes));
+    const summaryRows = workbook["发布摘要"] ?? [];
+    const scheduleRows = workbook["正式排期"] ?? [];
     const summaryValue = (label: string) => Number(summaryRows.find((row) => row["项目"] === label)?.["内容"] ?? Number.NaN);
     const scheduledProjectIds = new Set(candidate.tasks.map((task) => task.projectId));
     const scheduledProjectNames = workspace.projects.filter((project) => scheduledProjectIds.has(project.id)).map((project) => project.name);
@@ -428,11 +429,11 @@ const main = async () => {
     "all in-scope projects expose business-readable decision explanations"
   );
 
-  const workbook = runToWorkbook(run, { projects: fixture.projects });
-  const summaryRows = XLSX.utils.sheet_to_json<Record<string, string | number>>(workbook.Sheets["发布摘要"]!);
-  const scheduleRows = XLSX.utils.sheet_to_json<Record<string, string | number>>(workbook.Sheets["正式排期"]!);
-  const issueRows = XLSX.utils.sheet_to_json<Record<string, string | number>>(workbook.Sheets["异常与待人工"]!);
-  const traceRows = XLSX.utils.sheet_to_json<Record<string, string | number>>(workbook.Sheets["审计留痕"]!);
+  const workbook = await readWorkbookSheets(await workbookToBuffer(runToWorkbook(run, { projects: fixture.projects })));
+  const summaryRows = workbook["发布摘要"] ?? [];
+  const scheduleRows = workbook["正式排期"] ?? [];
+  const issueRows = workbook["异常与待人工"] ?? [];
+  const traceRows = workbook["审计留痕"] ?? [];
   assertCheck(
     checks,
     "workbook-consistency",

@@ -7,6 +7,7 @@ const dirname = path.dirname(fileURLToPath(import.meta.url));
 const nextConfig: NextConfig = {
   outputFileTracingRoot: path.resolve(dirname, "../.."),
   transpilePackages: ["@inspection/domain", "@inspection/scheduler"],
+  serverExternalPackages: ["exceljs"],
   async rewrites() {
     return [
       {

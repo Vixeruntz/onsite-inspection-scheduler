@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
-import * as XLSX from "xlsx";
 import type { FrequencyValue, Project, RuleDecisionDraft, RuleSuggestionBatch, SchedulingRun, Task } from "@inspection/domain";
+import { readWorkbookSheets } from "../packages/scheduler/src/index.js";
 
 type Check = {
   name: string;
@@ -346,9 +346,9 @@ const main = async () => {
   const exportCandidate = candidateRun(exportWorkspace);
   const exportResponse = await fetch(`${webBase}/api/export`, { signal: AbortSignal.timeout(12_000) });
   const exportBytes = await exportResponse.arrayBuffer();
-  const workbook = XLSX.read(exportBytes, { type: "array" });
-  const summaryRows = XLSX.utils.sheet_to_json<Record<string, string | number>>(workbook.Sheets["发布摘要"]!);
-  const scheduleRows = XLSX.utils.sheet_to_json<Record<string, string | number>>(workbook.Sheets["正式排期"]!);
+  const workbook = await readWorkbookSheets(new Uint8Array(exportBytes));
+  const summaryRows = workbook["发布摘要"] ?? [];
+  const scheduleRows = workbook["正式排期"] ?? [];
   record(
     "export-current-workspace",
     exportResponse.ok &&

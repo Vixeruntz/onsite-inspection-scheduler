@@ -1,8 +1,6 @@
 import { labelMaps, type DecisionLog, type Project, type SchedulingRun, type Task } from "@inspection/domain";
-import * as XLSX from "xlsx";
 import { businessRuleByTechnicalId } from "./business-rules.js";
-
-type WorkbookRow = Record<string, string | number | boolean | null>;
+import { writeWorkbookFile, type WorkbookRow, type WorkbookSheets } from "./workbook.js";
 
 const checkTypeLabel = (type: Task["checkType"]) => labelMaps.checkType[type];
 const planCycleLabel = (run: SchedulingRun) => labelMaps.planCycle[run.planCycle ?? "annual"];
@@ -59,10 +57,6 @@ const conflictStatusLabel: Record<SchedulingRun["conflicts"][number]["status"], 
   open: "待处理",
   resolved: "已解决",
   overridden: "已人工处理"
-};
-
-const appendSheet = (workbook: XLSX.WorkBook, rows: WorkbookRow[], name: string) => {
-  XLSX.utils.book_append_sheet(workbook, XLSX.utils.json_to_sheet(rows.length ? rows : [{}]), name);
 };
 
 const formatWindow = (task: Task) =>
@@ -320,18 +314,16 @@ const fieldRows: WorkbookRow[] = [
   { 字段: "审计留痕", 说明: "记录规则判断、人工调整、判断结果和业务说明。" }
 ];
 
-export const runToWorkbook = (run: SchedulingRun, context: WorkbookContext = {}) => {
-  const workbook = XLSX.utils.book_new();
-  appendSheet(workbook, [...makeSummaryRows(run), {}, ...makeCategoryRows(run, context)], "发布摘要");
-  appendSheet(workbook, makeScheduleRows(run, context), "正式排期");
-  appendSheet(workbook, makeRuleRows(run, context), "项目规则说明");
-  appendSheet(workbook, makePeopleRows(run), "人员负荷");
-  appendSheet(workbook, makeIssueRows(run), "异常与待人工");
-  appendSheet(workbook, makeTraceRows(run), "审计留痕");
-  appendSheet(workbook, fieldRows, "字段说明");
-  return workbook;
-};
+export const runToWorkbook = (run: SchedulingRun, context: WorkbookContext = {}): WorkbookSheets => [
+  { name: "发布摘要", rows: [...makeSummaryRows(run), {}, ...makeCategoryRows(run, context)] },
+  { name: "正式排期", rows: makeScheduleRows(run, context) },
+  { name: "项目规则说明", rows: makeRuleRows(run, context) },
+  { name: "人员负荷", rows: makePeopleRows(run) },
+  { name: "异常与待人工", rows: makeIssueRows(run) },
+  { name: "审计留痕", rows: makeTraceRows(run) },
+  { name: "字段说明", rows: fieldRows }
+];
 
-export const writeRunWorkbook = (run: SchedulingRun, filePath: string) => {
-  XLSX.writeFile(runToWorkbook(run), filePath);
+export const writeRunWorkbook = async (run: SchedulingRun, filePath: string) => {
+  await writeWorkbookFile(runToWorkbook(run), filePath);
 };

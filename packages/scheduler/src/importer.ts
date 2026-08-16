@@ -1,11 +1,6 @@
 import type { BizType, CustomerType, HospitalType, Industry, PartyType, Project, RiskGrade } from "@inspection/domain";
 import { syncProjectTags } from "./tags.js";
-import * as XLSX from "xlsx";
-import type { WorkBook } from "xlsx";
-
-const xlsxNamespace = XLSX as typeof XLSX & { [key: string]: typeof XLSX | undefined };
-const xlsxModule = xlsxNamespace["default"] ?? XLSX;
-const { read, readFile, utils } = xlsxModule;
+import { readFirstSheetRows } from "./workbook.js";
 
 type RawRow = Record<string, unknown>;
 
@@ -272,23 +267,17 @@ const hydrateImportedStockCounts = (projects: Project[], rows: RawRow[]) => {
   });
 };
 
-const projectsFromWorkbook = (workbook: WorkBook, options: ImportProjectsOptions = {}) => {
-  const firstSheetName = workbook.SheetNames[0];
-  if (!firstSheetName) return [];
-  const sheet = workbook.Sheets[firstSheetName];
-  if (!sheet) return [];
-  const rows = utils.sheet_to_json<RawRow>(sheet, { defval: null });
-  return hydrateImportedStockCounts(
+const projectsFromRows = (rows: RawRow[], options: ImportProjectsOptions = {}) =>
+  hydrateImportedStockCounts(
     rows.map((row, index) => rowToProject(row, index + 1, { desensitize: true, ...options })),
     rows
   );
-};
 
-export const importProjectsFromXlsx = (filePath: string, options: ImportProjectsOptions = {}) =>
-  projectsFromWorkbook(readFile(filePath, { cellDates: true }), options);
+export const importProjectsFromXlsx = async (filePath: string, options: ImportProjectsOptions = {}) =>
+  projectsFromRows(await readFirstSheetRows(filePath), options);
 
-export const importProjectsFromXlsxBuffer = (buffer: Uint8Array, options: ImportProjectsOptions = {}) =>
-  projectsFromWorkbook(read(buffer, { cellDates: true, type: "buffer" }), options);
+export const importProjectsFromXlsxBuffer = async (buffer: Uint8Array, options: ImportProjectsOptions = {}) =>
+  projectsFromRows(await readFirstSheetRows(buffer), options);
 
 export const buildGroupMemberCounts = (projects: Project[]) => {
   const counts = new Map<string, number>();

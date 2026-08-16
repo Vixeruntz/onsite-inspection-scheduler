@@ -537,7 +537,7 @@ const run = async () => {
         detail: `样表不可用，设置 SAMPLE_XLSX_PATH 后可启用（已查找 ${sampleWorkbookCandidates().length} 个候选路径）`
       });
     } else {
-      const sampleProjects = importProjectsFromXlsx(samplePath, { desensitize: true, year: 2026 });
+      const sampleProjects = await importProjectsFromXlsx(samplePath, { desensitize: true, year: 2026 });
       const sampleRun = generateRun({ year: 2026, scope: "full_year" }, sampleProjects, {
         assigneePoolMode: "sampleMaintainers",
         now: "2026-05-29T08:00:00.000Z"
