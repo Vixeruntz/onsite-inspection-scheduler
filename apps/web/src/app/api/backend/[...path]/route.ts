@@ -1,4 +1,5 @@
-import { authorizeRoute, matchRoute, type RouteMethod, type UploadedFile } from "../../../../../../api/src/routes.js";
+import { matchRoute, type RouteMethod, type UploadedFile } from "../../../../../../api/src/routes.js";
+import { authorizeRequest } from "../../../request-access.js";
 import { workspaceService } from "../workspace-runtime.js";
 
 export const dynamic = "force-dynamic";
@@ -52,10 +53,8 @@ const dispatch = async (request: Request, context: RouteContext, method: RouteMe
     const match = matchRoute(method, segments);
     if (!match) return json({ error: "接口不存在" }, 404);
 
-    const access = authorizeRoute(match.route, {
-      authorization: request.headers.get("authorization"),
-      token: request.headers.get("x-workspace-token") ?? request.headers.get("x-workspace-admin-token")
-    });
+    // 先看界面会话，再走请求头令牌。脚本路径完全不变。
+    const access = authorizeRequest(request, match.route);
     if (!access.allowed) return json({ error: access.reason }, access.status);
 
     const payload = match.route.multipart

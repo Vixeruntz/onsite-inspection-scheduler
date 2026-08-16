@@ -1,14 +1,16 @@
 import { runToWorkbook, workbookToBuffer } from "@inspection/scheduler";
 import type { Project, SchedulingRun } from "@inspection/domain";
-import { authorizeRoute, type RouteDefinition } from "../../../../../api/src/routes.js";
+import { type RouteDefinition } from "../../../../../api/src/routes.js";
+import { authorizeRequest } from "../../request-access.js";
 import { workspaceService } from "../backend/workspace-runtime.js";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 
 /**
- * 导出不在 workspaceRoutes 表里。构造最小定义，交给 authorizeRoute 按普通业务接口判定。
+ * 导出不在 workspaceRoutes 表里。构造最小定义，交给 authorizeRequest 按普通业务接口判定。
  * 不设 publicRead：工作簿含客户名称、集团归属、风险分类、敞口金额。
+ * 浏览器会话或请求头令牌二选一，避免只有 /api/backend 受保护。
  */
 const exportRoute: RouteDefinition = {
   method: "GET",
@@ -50,10 +52,7 @@ const pickRun = (workspace: WorkspaceExportSummary, requestedRunId: string | nul
 };
 
 export const GET = async (request: Request) => {
-  const access = authorizeRoute(exportRoute, {
-    authorization: request.headers.get("authorization"),
-    token: request.headers.get("x-workspace-token") ?? request.headers.get("x-workspace-admin-token")
-  });
+  const access = authorizeRequest(request, exportRoute);
   if (!access.allowed) return jsonError(access.reason, access.status);
 
   let workspace: WorkspaceExportSummary;

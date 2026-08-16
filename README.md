@@ -104,16 +104,23 @@ PORT=4001 npm run start:api
 ```bash
 export WORKSPACE_ACCESS_TOKEN=$(openssl rand -hex 32)   # 业务接口
 export WORKSPACE_ADMIN_TOKEN=$(openssl rand -hex 32)    # 快照导出/恢复，权限更高
+export WORKSPACE_UI_PASSWORD=$(openssl rand -hex 16)    # 浏览器界面共享口令
 ```
 
 - 令牌通过 `Authorization: Bearer <token>` 或 `x-workspace-token` 头传递。
 - 管理员令牌在普通接口上同样有效，运维只需携带一个凭据。
-- `GET /health` 是唯一免鉴权的路由（容器 HEALTHCHECK 用），不返回任何业务数据。
+- `GET /health` 与 `/api/health`、以及路由表里 `publicRead` 的路由保持免鉴权（容器 HEALTHCHECK 用），不返回任何业务数据。
 - **不设置 `WORKSPACE_ACCESS_TOKEN` 时接口保持开放**，用于本地开发和演示数据集；生产环境启动时会打印告警。
+- **不设置 `WORKSPACE_UI_PASSWORD` 时口令门完全不启用**，本地开发和演示与原来一致。
 
 鉴权在共享路由表上统一实施（`authorizeRoute`），Next 和 NestJS 两个宿主走同一段逻辑，不会出现一边有一边没有。
 
-> **浏览器端登录尚未实现。** 上面这层保护的是程序化访问（脚本、外部系统）。浏览器界面目前不携带令牌，因此**开启 `WORKSPACE_ACCESS_TOKEN` 后 Web 界面会无法取数**。正式对外提供界面时，请把部署放在平台级鉴权之后（Cloudflare Access、Vercel 密码保护、Nginx basic auth 等），或另行实现登录会话。
+浏览器界面和脚本走两条互不影响的凭据：
+
+- **要同时保护接口并让界面可用，必须同时配置 `WORKSPACE_ACCESS_TOKEN` 和 `WORKSPACE_UI_PASSWORD`。** 只开令牌、不配口令时，浏览器没有令牌可带，取数会 401，口令门也未启用。
+- 浏览器输入一次共享口令后，服务端签发 `httpOnly` + `SameSite=Strict` 的会话 cookie（生产再加 `Secure`）。cookie 里只有过期时间与 HMAC 签名，**不含访问令牌**，页面脚本也读不到。
+- 脚本、`verify:runtime`、外部系统继续用请求头令牌，不必也不应使用口令。
+- **这是共享口令，不认人。** 排期的 `createdBy` 仍是占位值、`reviewedBy` 仍不写入。制定人/审批人留痕要等企业 SSO。
 
 ## 单副本约束
 

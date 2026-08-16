@@ -32,6 +32,7 @@ import { useEffect, useState } from "react";
 import { workspace as fallbackWorkspace } from "../lib/demo";
 import { runStatusLabel } from "./labels.js";
 import { viewMetaBase, type View } from "./routing.js";
+import { workspaceLoadFailure } from "./workspace-load.js";
 
 /**
  * 工作区数据接入层：类型、离线兜底数据和取数 hook。
@@ -236,12 +237,21 @@ export const getViewMeta = (view: View, run: SchedulingRun) =>
 export const useWorkspaceSummary = () => {
   const [data, setData] = useState<WorkspaceSummary>(fallbackSummary);
   const [loading, setLoading] = useState(true);
+  const [needsPassword, setNeedsPassword] = useState(false);
   const [message, setMessage] = useState("正在连接后台业务数据");
 
   const refresh = async () => {
     try {
       const response = await fetch(workspaceUrl("/workspace"), { cache: "no-store" });
-      if (!response.ok) throw new Error(`workspace ${response.status}`);
+      if (!response.ok) {
+        if (workspaceLoadFailure(response.status) === "needsPassword") {
+          setNeedsPassword(true);
+          setMessage("需要输入共享口令后才能查看工作区");
+          return;
+        }
+        throw new Error(`workspace ${response.status}`);
+      }
+      setNeedsPassword(false);
       const next = (await response.json()) as WorkspaceSummary;
       setData({
         ...next,
@@ -267,11 +277,18 @@ export const useWorkspaceSummary = () => {
       });
       setMessage("已连接最新业务数据");
     } catch {
+      setNeedsPassword(false);
       setData(fallbackSummary);
       setMessage("后台数据暂不可用，当前显示内置测试数据");
     } finally {
       setLoading(false);
     }
+  };
+
+  const logout = async () => {
+    await fetch("/api/session", { method: "DELETE" });
+    setNeedsPassword(true);
+    setMessage("已登出，请重新输入共享口令");
   };
 
   const request = async <T = unknown,>(path: string, options: RequestInit = {}) => {
@@ -286,6 +303,7 @@ export const useWorkspaceSummary = () => {
           }
     });
     if (!response.ok) {
+      if (workspaceLoadFailure(response.status) === "needsPassword") setNeedsPassword(true);
       const text = await response.text();
       throw new Error(text || `请求失败 ${response.status}`);
     }
@@ -299,6 +317,6 @@ export const useWorkspaceSummary = () => {
     void refresh();
   }, []);
 
-  return { data, loading, message, refresh, request };
+  return { data, loading, needsPassword, message, refresh, request, logout };
 };
 

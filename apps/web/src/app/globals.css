@@ -5179,6 +5179,52 @@ summary:focus-visible {
   text-align: center;
 }
 
+.password-gate {
+  display: grid;
+  min-height: 100vh;
+  place-items: center;
+  align-content: center;
+  gap: 18px;
+  padding: 24px;
+}
+
+.password-gate-card {
+  display: grid;
+  width: min(420px, 100%);
+  gap: 16px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: #ffffff;
+  box-shadow: var(--shadow);
+  padding: 24px;
+}
+
+.password-gate-card .brand {
+  padding: 0 0 16px;
+}
+
+.password-gate-form,
+.password-gate-field,
+.password-gate-actions {
+  display: grid;
+  gap: 10px;
+}
+
+.password-gate-field span {
+  color: #344054;
+  font-size: 12px;
+  font-weight: 760;
+}
+
+.password-gate-field .search {
+  width: 100%;
+  min-width: 0;
+}
+
+.password-gate-actions {
+  grid-template-columns: 1fr auto;
+}
+
 .topbar {
   position: sticky;
   top: 0;

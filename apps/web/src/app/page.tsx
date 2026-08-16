@@ -22,6 +22,8 @@ import {
   FlaskConical,
   ListChecks,
   ListFilter,
+  Lock,
+  LogOut,
   PanelLeft,
   Route,
   Settings2,
@@ -31,7 +33,7 @@ import {
   UserCog,
   X
 } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import {
   gateTone,
   poolLabels,
@@ -420,6 +422,96 @@ function GenerationProgressOverlay({
   );
 }
 
+function PasswordGate({
+  onUnlocked,
+  onLogout
+}: {
+  onUnlocked: () => Promise<void>;
+  onLogout: () => Promise<void>;
+}) {
+  const [password, setPassword] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+
+  const submit = async (event: FormEvent) => {
+    event.preventDefault();
+    if (busy) return;
+    setBusy(true);
+    setError("");
+    try {
+      const response = await fetch("/api/session", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ password })
+      });
+      setPassword("");
+      if (response.status === 404 || response.status === 400) {
+        setError("口令门未启用");
+        return;
+      }
+      if (!response.ok) {
+        setError("口令不正确");
+        return;
+      }
+      await onUnlocked();
+    } catch {
+      setError("登录失败，请稍后重试");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="password-gate">
+      <section className="password-gate-card">
+        <div className="brand">
+          <div className="brand-mark">
+            <Lock size={18} />
+          </div>
+          <div className="brand-copy">
+            <div className="brand-title">现场检查调度</div>
+            <div className="brand-subtitle">输入共享口令后进入工作区</div>
+          </div>
+        </div>
+        <p className="form-hint">
+          这是组内共用的一个口令，不识别个人身份。排期里的制定人仍是占位，审批人不会写入。
+        </p>
+        <form className="password-gate-form" onSubmit={(event) => void submit(event)}>
+          <label className="password-gate-field">
+            <span>共享口令</span>
+            <input
+              autoComplete="current-password"
+              autoFocus
+              className="search"
+              disabled={busy}
+              onChange={(event) => setPassword(event.target.value)}
+              type="password"
+              value={password}
+            />
+          </label>
+          {error ? <div className="action-message error">{error}</div> : null}
+          <div className="password-gate-actions">
+            <button className="button primary" disabled={busy} type="submit">
+              <Lock size={15} />
+              {busy ? "正在验证..." : "进入工作区"}
+            </button>
+            <button
+              className="button"
+              disabled={busy}
+              onClick={() => void onLogout()}
+              type="button"
+            >
+              <LogOut size={15} />
+              登出
+            </button>
+          </div>
+        </form>
+      </section>
+      <footer className="app-credit">Created by Hank Zhao</footer>
+    </div>
+  );
+}
+
 function LoadingShell() {
   return (
     <div className="app-shell">
@@ -459,8 +551,9 @@ function LoadingShell() {
 }
 
 export default function Home() {
-  const { data, loading, message, request } = useWorkspaceSummary();
+  const { data, loading, needsPassword, message, request, refresh, logout } = useWorkspaceSummary();
   const [view, setView] = useState<View>("readiness");
+  const [sessionUnlocked, setSessionUnlocked] = useState(false);
   const [routeState, setRouteState] = useState<RouteState>({});
   const [selectedProjectId, setSelectedProjectId] = useState("P001");
   const [hydrated, setHydrated] = useState(false);
@@ -492,6 +585,17 @@ export default function Home() {
   }, []);
 
   if (!hydrated) return <LoadingShell />;
+  if (needsPassword) {
+    return (
+      <PasswordGate
+        onLogout={logout}
+        onUnlocked={async () => {
+          await refresh();
+          setSessionUnlocked(true);
+        }}
+      />
+    );
+  }
 
   const run = data.publishCandidateRun ?? data.currentRun;
   const selectedOfficialRun = routeState.run ? data.officialRuns.find((item) => item.id === routeState.run) : undefined;
@@ -579,6 +683,19 @@ export default function Home() {
             <p>{meta.subtitle}｜{loading ? "正在加载" : message}</p>
           </div>
           <div className="toolbar">
+            {sessionUnlocked ? (
+              <button
+                className="button"
+                onClick={() => {
+                  setSessionUnlocked(false);
+                  void logout();
+                }}
+                type="button"
+              >
+                <LogOut size={15} />
+                登出
+              </button>
+            ) : null}
             <button className="button" onClick={() => navigateTo("schedule")} type="button">
               <PanelLeft size={15} />
               查看方案
