@@ -11,8 +11,13 @@ services:
       NEXT_TELEMETRY_DISABLED: "1"
       NEXT_PUBLIC_API_BASE_URL: /api/backend
       API_BASE_URL: http://127.0.0.1:3000/api/backend
+      # 未设置则工作区接口对所有能访问该地址的人开放；生产必须设置。
+      WORKSPACE_ACCESS_TOKEN: ${WORKSPACE_ACCESS_TOKEN:-}
       WORKSPACE_ADMIN_TOKEN: ${WORKSPACE_ADMIN_TOKEN:-}
       WORKSPACE_STATE_PATH: /data/workspace-state.json
+      # 工作区状态是进程内单例 + 文件持久化，没有跨实例协调。
+      # 副本数必须保持 1，否则会劈成互不可见的多份数据。
+      WORKSPACE_REPLICAS: "1"
     ports:
       - "3000:3000"
     volumes:

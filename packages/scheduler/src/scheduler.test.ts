@@ -16,8 +16,8 @@ import {
   unregisterHolidayCalendar
 } from "./calendar.js";
 import { evaluateCondition } from "./rule-engine.js";
+import { DEFAULT_ONSITE_PER_WEEK } from "./task-placer.js";
 import {
-  DEFAULT_ONSITE_PER_WEEK,
   generateRun,
   isRunLocked,
   latestRunEndDate,

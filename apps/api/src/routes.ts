@@ -49,6 +49,11 @@ export type RouteDefinition = {
   adminOnly?: boolean;
   /** Consumes multipart/form-data with a `file` field. */
   multipart?: boolean;
+  /**
+   * Readable without an access token even when WORKSPACE_ACCESS_TOKEN is set.
+   * Only the liveness probe qualifies — everything else is customer data.
+   */
+  publicRead?: boolean;
   handler: (request: RouteRequest) => unknown;
 };
 
@@ -66,6 +71,14 @@ type ProjectBody = Partial<Project> & { member_count?: unknown; related_party_st
 
 export const workspaceRoutes: RouteDefinition[] = [
   // ---- workspace ----
+  // 存活探针：容器 HEALTHCHECK 会打这个地址，开启鉴权后仍需可达。
+  // 它不返回任何业务数据。
+  {
+    method: "GET",
+    path: "health",
+    publicRead: true,
+    handler: () => ({ status: "ok", checkedAt: new Date().toISOString() })
+  },
   { method: "GET", path: "workspace", handler: (r) => r.service.summary() },
   {
     method: "GET",
@@ -300,8 +313,64 @@ export const matchRoute = (method: string, segments: string[]): RouteMatch | nul
   return best;
 };
 
+const normalizeToken = (provided: string | null | undefined) => provided?.replace(/^Bearer\s+/i, "").trim();
+
 export const isAdminTokenValid = (provided: string | null | undefined) => {
   const expected = process.env.WORKSPACE_ADMIN_TOKEN?.trim();
-  const token = provided?.replace(/^Bearer\s+/i, "").trim();
-  return Boolean(expected) && token === expected;
+  return Boolean(expected) && normalizeToken(provided) === expected;
+};
+
+export type AccessDecision = { allowed: true } | { allowed: false; status: 401; reason: string };
+
+/**
+ * 工作区访问鉴权。
+ *
+ * 项目名称、集团归属、风险分类、敞口金额都是真实客户数据（客户名称从阶段 3 起也进了
+ * 系统），因此除存活探针外的所有接口都需要令牌。
+ *
+ * 设置 `WORKSPACE_ACCESS_TOKEN` 后鉴权生效；不设置时保持开放，用于本地开发和
+ * 演示数据集。生产部署必须设置——`workspaceAccessWarning()` 会在启动时提醒。
+ * 管理员快照接口另有更高一级的 `WORKSPACE_ADMIN_TOKEN`。
+ */
+export const authorizeRoute = (route: RouteDefinition, headers: { authorization?: string | null; token?: string | null }): AccessDecision => {
+  const provided = normalizeToken(headers.token) || normalizeToken(headers.authorization);
+
+  if (route.adminOnly) {
+    return isAdminTokenValid(provided) ? { allowed: true } : { allowed: false, status: 401, reason: "工作区快照接口未授权" };
+  }
+
+  const expected = process.env.WORKSPACE_ACCESS_TOKEN?.trim();
+  if (!expected) return { allowed: true };
+  if (route.publicRead) return { allowed: true };
+  // 管理员令牌同时可用于普通接口，免得运维要带两个令牌。
+  if (provided === expected || isAdminTokenValid(provided)) return { allowed: true };
+  return { allowed: false, status: 401, reason: "未授权：请在 Authorization 或 x-workspace-token 头中提供访问令牌" };
+};
+
+/** 生产环境未设置访问令牌时的启动告警文案；已设置时返回 null。 */
+export const workspaceAccessWarning = () => {
+  if (process.env.WORKSPACE_ACCESS_TOKEN?.trim()) return null;
+  if (process.env.NODE_ENV !== "production") return null;
+  return "警告：未设置 WORKSPACE_ACCESS_TOKEN，工作区接口对所有能访问该地址的人开放。生产部署请设置该变量。";
+};
+
+/**
+ * 工作区状态是进程内单例，靠 WORKSPACE_STATE_PATH 落成文件才能跨重启保留。
+ * 未配置时，一次重启就会丢掉全部项目维护、人工调整和已生成的排期。
+ */
+export const workspacePersistenceWarning = () => {
+  if (process.env.WORKSPACE_STATE_PATH?.trim()) return null;
+  if (process.env.NODE_ENV !== "production") return null;
+  return "警告：未设置 WORKSPACE_STATE_PATH，工作区状态只存在于内存中，重启即丢失全部维护数据和排期结果。";
+};
+
+/**
+ * 单副本约束：状态是进程内单例 + 文件持久化，没有跨实例协调。
+ * 副本数大于 1 会把工作区悄悄劈成互不可见的多份，且很难排查。
+ * 部署平台把副本数写进环境变量时（如 SAE 的 ALIYUN_SAE_REPLICAS），这里会拦一下。
+ */
+export const workspaceReplicaWarning = (replicas = process.env.WORKSPACE_REPLICAS) => {
+  const count = Number(replicas);
+  if (!Number.isFinite(count) || count <= 1) return null;
+  return `警告：检测到副本数 ${count}。工作区状态是进程内单例，多副本会各自持有一份互不可见的数据。请保持单副本，或先接入数据库。`;
 };

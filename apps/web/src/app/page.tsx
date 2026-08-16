@@ -39,7 +39,6 @@ import {
   createRuleSystemMap,
   createTagCoverageSummary,
   createTagTaxonomy,
-  diffRuns,
   energyExemptionFieldLabels,
   energyExemptionFields,
   evidenceForRule,
@@ -58,7 +57,6 @@ import {
 import {
   AlertTriangle,
   Archive,
-  BarChart3,
   CalendarDays,
   Check,
   ChevronRight,
@@ -76,7 +74,6 @@ import {
   Lock,
   PanelLeft,
   Play,
-  RefreshCw,
   Route,
   Search,
   Settings2,
@@ -85,13 +82,11 @@ import {
   Table2,
   Trash2,
   UserCog,
-  Users,
   X
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   monthTaskClasses,
-  peopleCapacity,
   projectStatus,
   statusLabel,
   stepStatus,
@@ -117,7 +112,6 @@ import {
   ruleSetBusinessLabel,
   runEditState,
   runStatusLabel,
-  scheduleDiffKindLabel,
   taskMissingItems,
   taskShortTitle,
   taskStatusLabel,
@@ -149,6 +143,7 @@ import {
   scheduleFilterStateFromRoute,
   toggleStringValue
 } from "./schedule-filters";
+import { PeopleView, TasksView, WhatIfView } from "./views/capacity-views";
 
 // 规则操作面板的本地状态：URL 里只有四种面板，"submit" 是提交中的过渡态。
 type RuleActionPanelMode = RuleUrlPanel | "submit";
@@ -7159,119 +7154,6 @@ function ScheduleTaskDrawer({
   );
 }
 
-function PeopleView({ run }: { run: SchedulingRun }) {
-  const rows = peopleCapacity(run);
-  return (
-    <div className="capacity-grid">
-      <section className="panel">
-        <div className="section-title">
-          <div>
-            <h2>全队产能条</h2>
-            <span>现场容量按 44 周测算</span>
-          </div>
-          <Users size={18} color="#0f7578" />
-        </div>
-        <div className="capacity-list">
-          {rows.map((row) => {
-            const pct = Math.round((row.onsite / 44) * 100);
-            return (
-              <div className="capacity-row" key={row.name}>
-                <strong>{row.name}</strong>
-                <div className="bar">
-                  <div className={`bar-fill ${pct >= 100 ? "bad" : pct >= 80 ? "warn" : ""}`} style={{ width: `${Math.min(100, pct)}%` }} />
-                </div>
-                <span className="muted">{pct}%</span>
-              </div>
-            );
-          })}
-        </div>
-      </section>
-      <section className="panel">
-        <div className="section-title">
-          <div>
-            <h2>月度负荷热力</h2>
-            <span>人 × 12 月现场周数</span>
-          </div>
-          <BarChart3 size={18} color="#0f7578" />
-        </div>
-        <div className="heatmap">
-          <span className="heat-label">负责人</span>
-          {Array.from({ length: 12 }, (_, index) => (
-            <span className="heat-cell" key={index}>
-              {index + 1}
-            </span>
-          ))}
-          {rows.map((row) => (
-            <div style={{ display: "contents" }} key={row.name}>
-              <span className="heat-label">{row.name}</span>
-              {row.months.map((value, index) => (
-                <span className={`heat-cell level-${value >= 4 ? 3 : value >= 2 ? 2 : value >= 1 ? 1 : 0}`} key={index}>
-                  {value || ""}
-                </span>
-              ))}
-            </div>
-          ))}
-        </div>
-      </section>
-    </div>
-  );
-}
-
-function WhatIfView({ run, assetRun }: { run: SchedulingRun; assetRun: SchedulingRun }) {
-  const runDiff = diffRuns(run, assetRun);
-  return (
-    <div className="diff-grid">
-      <section className="panel">
-        <div className="section-title">
-          <div>
-            <h2>试算方案对比</h2>
-            <span>按样表维护人排期 → 按资产部 7 人池排期</span>
-          </div>
-          <button className="button primary">
-            <Play size={15} />
-            试算
-          </button>
-        </div>
-        <div className="audit-grid compact-grid padded">
-          <div className="metric">
-            <div className="metric-label">当前现场</div>
-            <div className="metric-value">{run.audit.onsiteTasks}</div>
-          </div>
-          <div className="metric">
-            <div className="metric-label">试算现场</div>
-            <div className="metric-value">{assetRun.audit.onsiteTasks}</div>
-          </div>
-          <div className={`metric ${assetRun.audit.hardConflicts ? "bad" : "good"}`}>
-            <div className="metric-label">阻断冲突</div>
-            <div className="metric-value">{assetRun.audit.hardConflicts}</div>
-          </div>
-          <div className={`metric ${assetRun.audit.ruleGap ? "bad" : "good"}`}>
-            <div className="metric-label">待补口径</div>
-            <div className="metric-value">{assetRun.audit.ruleGap}</div>
-          </div>
-        </div>
-      </section>
-      <section className="panel">
-        <div className="section-title">
-          <h2>差异项目</h2>
-          <span>{runDiff.length} 项</span>
-        </div>
-        <div className="decision-list">
-          {runDiff.slice(0, 8).map((item, index) => (
-            <div className="decision-item" key={`${item.projectId}-${index}`}>
-              <div className="decision-head">
-                <span>{item.projectName}</span>
-                <span>{scheduleDiffKindLabel(item.kind)}</span>
-              </div>
-              <p>{item.reason}</p>
-            </div>
-          ))}
-        </div>
-      </section>
-    </div>
-  );
-}
-
 function ScheduleView({
   run,
   assetRun,
@@ -7553,46 +7435,6 @@ function ScheduleView({
         request={request}
       />
     </div>
-  );
-}
-
-function TasksView({ run }: { run: SchedulingRun }) {
-  return (
-    <section className="panel">
-      <div className="section-title">
-        <div>
-          <h2>任务执行</h2>
-          <span>{run.tasks.length} 条检查任务</span>
-        </div>
-        <RefreshCw size={18} color="#0f7578" />
-      </div>
-      <div className="table-wrap">
-        <table>
-          <thead>
-            <tr>
-              <th>项目</th>
-              <th>检查形式</th>
-              <th>负责人</th>
-              <th>建议时间</th>
-              <th>状态</th>
-            </tr>
-          </thead>
-          <tbody>
-            {run.tasks.map((task) => (
-              <tr key={task.id}>
-                <td>{task.projectName}</td>
-                <td>{task.checkType === "onsite" ? "现场" : "非现场"}</td>
-                <td>{task.assigneeName ?? "待安排"}</td>
-                <td>{task.scheduledDate ? `${task.scheduledDate}~${task.endDate?.slice(5)}` : "待人工"}</td>
-                <td>
-                  <span className="chip">{taskStatusLabel[task.status]}</span>
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-    </section>
   );
 }
 

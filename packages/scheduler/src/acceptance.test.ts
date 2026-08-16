@@ -171,7 +171,9 @@ describe("acceptance matrix: project-person-rule-schedule", () => {
 
   it("uses the intended assignee matching priorities across people dimensions", () => {
     const { run } = createRun();
-    expect(assigneeLog(run, "T04")?.reason).toBe("A-4 负荷参考");
+    // 陈启明 的档案把 T04 列为长期负责项目。修复前 ownership_project 根本不在
+    // 默认匹配链里，这一步从未执行，T04 是靠负荷均衡碰巧落到同一个人身上的。
+    expect(assigneeLog(run, "T04")?.reason).toBe("A-1 长期负责项目");
     expect(assigneeLog(run, "T04")?.output.assigneeName).toBe("陈启明");
     expect(assigneeLog(run, "T05")?.reason).toBe("A-2 直租专员");
     expect(assigneeLog(run, "T05")?.output.assigneeName).toBe("沈嘉宁");

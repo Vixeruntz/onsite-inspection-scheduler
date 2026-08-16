@@ -30,8 +30,13 @@ import {
   sortWeeksNearMonth
 } from "./calendar.js";
 import { buildCustomerIndex } from "./customers.js";
+import {
+  DEFAULT_ONSITE_PER_WEEK,
+  capacityOf,
+  createGreedyTaskPlacer
+} from "./task-placer.js";
 import { buildGroupMemberCounts } from "./importer.js";
-import { buildPeopleFromProjects, peopleForMode, pickAssignee } from "./people.js";
+import { buildPeopleFromProjects, defaultAssignmentPriority, peopleForMode, pickAssignee } from "./people.js";
 import {
   evaluateFrequency,
   evaluateFrequencyAxis,
@@ -226,46 +231,6 @@ const createTask = (
   slotSource: "system",
   ...input
 });
-
-/**
- * 一名检查人一周能承接几个现场检查。
- *
- * 制度对单次检查的工时没有任何规定；此前系统假设「一次检查独占一个完整工作周」，
- * 而 2026 年只有 44 个可用整周，真实计划却要求主力资产经理各排 44–46 次 —— 物理上无解。
- * 业务确认的实际作业强度是每人每周 2 个（同城/同区域项目可在一次出差里合并走访）。
- */
-export const DEFAULT_ONSITE_PER_WEEK = 2;
-
-const onsiteWeekLimit = (person: Person | null) => person?.onsiteWeeklyLimit ?? DEFAULT_ONSITE_PER_WEEK;
-
-const placeOnsite = (
-  project: Project,
-  assignee: Person | null,
-  targetMonth: number,
-  halfReq: "H1" | "H2" | null,
-  weeks: string[],
-  personWeek: Map<string, number>
-) => {
-  const candidates = sortWeeksNearMonth(weeks, targetMonth);
-  const dueDate = twoYearDueDate(project);
-  const limit = onsiteWeekLimit(assignee);
-  for (const week of candidates) {
-    if (halfReq && halfOf(week) !== halfReq) continue;
-    if ((personWeek.get(weekKey(assignee?.id ?? null, week)) ?? 0) >= limit) continue;
-    if (dueDate && !isOnOrAfter(week, dueDate)) continue;
-    return week;
-  }
-  return null;
-};
-
-const defaultAssignmentPriority: AssignmentPriorityKey[] = [
-  "maintainer",
-  "ownership_group",
-  "healthcare_default",
-  "direct_default",
-  "capability",
-  "load_balance"
-];
 
 const assignmentPriorityForRule = (ruleset: RuleSet, ruleId: string | null | undefined) =>
   ruleset.rules.find((rule) => rule.id === ruleId)?.assignmentPriority ?? defaultAssignmentPriority;
@@ -660,8 +625,8 @@ export const generateRun = (
     });
   }
 
-  // key -> 该人该周已排入的现场任务数
-  const personWeek = new Map<string, number>();
+  // 时间放置委托给 TaskPlacer（贪心实现），主流程不关心怎么挑周次。
+  const placer = createGreedyTaskPlacer(weeks);
   // 检查以客户为单位：同一客户的多笔融资只在代表项目上生成任务，其余项目留说明日志，
   // 避免一个客户被排成多份检查（制度第八条）。
   for (const plan of plans) {
@@ -793,7 +758,13 @@ export const generateRun = (
         month: ((index * Math.max(1, Math.floor(12 / onsiteCount))) % 12) + 1,
         halfReq: null
       };
-      const placedWeek = placeOnsite(plan.project, plan.assignee, target.month, target.halfReq, weeks, personWeek);
+      const placedWeek = placer.place({
+        project: plan.project,
+        assignee: plan.assignee,
+        targetMonth: target.month,
+        halfRequirement: target.halfReq,
+        notBefore: twoYearDueDate(plan.project)
+      });
       const task = createTask(runId, plan.project, {
         checkType: "onsite",
         occurrenceIndex: index + 1,
@@ -809,8 +780,7 @@ export const generateRun = (
       tasks.push(task);
 
       if (placedWeek) {
-        const placedKey = weekKey(plan.assignee?.id ?? null, placedWeek);
-        personWeek.set(placedKey, (personWeek.get(placedKey) ?? 0) + 1);
+        placer.commit(plan.assignee?.id ?? null, placedWeek);
         if (plan.assignee) onsiteLoad.set(plan.assignee.id, (onsiteLoad.get(plan.assignee.id) ?? 0) + 1);
       }
 
@@ -994,7 +964,7 @@ export const generateRun = (
     runId,
     tasks,
     calendar,
-    new Map(people.map((person) => [person.id, onsiteWeekLimit(person)]))
+    new Map(people.map((person) => [person.id, capacityOf(person).weeklyLimit]))
   );
   conflicts.push(...validationConflicts);
   for (const project of projects) {

@@ -22,5 +22,6 @@ export * from "./rule-engine.js";
 export * from "./rulesets.js";
 export * from "./scheduler.js";
 export * from "./sample-data.js";
+export * from "./task-placer.js";
 export * from "./tags.js";
 export * from "./tag-coverage.js";

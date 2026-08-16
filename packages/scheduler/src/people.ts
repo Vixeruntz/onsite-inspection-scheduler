@@ -20,8 +20,10 @@ const person = (
   activeTo: null,
   pool,
   responsibilityRoles,
+  // 44 = 2026 年全年可用完整工作周数，即「不额外设限」。月度上限的旧数值来自
+  // 「一次检查独占整周」的旧模型，与业务确认的「每周 2 个」不一致，业务尚未给出
+  // 新数值，因此留空不参与判断（见 task-placer.ts 的 capacityOf）。
   annualOnsiteWeekCapacity: 44,
-  monthlyOnsiteLimit: 4,
   offsiteTaskCapacity: 36,
   unavailableMonths: []
 });
@@ -74,8 +76,8 @@ export const buildPeopleFromProjects = (projects: Project[]) => {
     activeTo: null,
     pool: ["sampleMaintainers", "businessSupport", "all26"],
     responsibilityRoles: ["business_owner", "business_support", "report_owner"],
-    annualOnsiteWeekCapacity: 24,
-    monthlyOnsiteLimit: 2,
+    // 这些人是从样表的维护人列合成的，系统对他们的实际容量一无所知，
+    // 因此不设年度/月度上限——凭空写一个数字会让排期无声地排不进去。
     offsiteTaskCapacity: 24,
     unavailableMonths: []
   }));
@@ -100,14 +102,35 @@ export type PickAssigneeResult = {
   requiresManual?: boolean;
 };
 
-const defaultAssignmentPriority: AssignmentPriorityKey[] = [
-  "maintainer",
+/**
+ * 人员匹配优先级链（业务确认 2026-08-16）。
+ *
+ * 全系统只有这一份：scheduler 此前另有一份同名副本，两处一旦不同步，
+ * 排期结果和界面解释就会对不上。
+ *
+ * 两点需要说明：
+ *  - `ownership_project`（长期负责项目）此前**根本不在默认链里**，
+ *    这一步从未执行过，人员档案里维护的长期负责项目形同虚设。
+ *  - 业务给的是 7 步，其中「长期负责集团」和「同集团原维护人」合并为第 2 步
+ *    ——先看长期负责集团标签，没有再回退到同集团原维护人。
+ */
+export const defaultAssignmentPriority: AssignmentPriorityKey[] = [
+  "ownership_project",
   "ownership_group",
+  "maintainer",
   "healthcare_default",
   "direct_default",
   "capability",
   "load_balance"
 ];
+
+/** 业务部门归口标签的命名约定：`<业务部门>客户检查`。 */
+export const deptSpecialtyTag = (dept: string) => `${dept}客户检查`;
+
+const findDeptSpecialist = (pool: Person[], dept: string) => {
+  const wanted = deptSpecialtyTag(dept.trim());
+  return dept.trim() ? pool.find((person) => person.specialTags.includes(wanted)) ?? null : null;
+};
 
 export const pickAssignee = (
   project: Project,
@@ -180,6 +203,12 @@ export const pickAssignee = (
       if (project.isNpl) {
         const specialist = pool.find((person) => person.specialTags.includes("问题项目专员"));
         if (specialist) return { person: specialist, basis: "A-2 问题项目专员", alternatives: pool.slice(0, 3) };
+      }
+      // 业务部门归口标签形如「绿色金融部客户检查」，按项目的业务部门等值匹配。
+      // 这些标签此前只能勾选、不参与任何匹配，等于维护了却不生效。
+      const deptOwner = findDeptSpecialist(pool, project.dept);
+      if (deptOwner) {
+        return { person: deptOwner, basis: `A-2 ${project.dept}归口`, alternatives: pool.slice(0, 3) };
       }
     }
     if (item === "maintainer") {

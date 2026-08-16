@@ -14,7 +14,7 @@ import {
   UseInterceptors
 } from "@nestjs/common";
 import { FileInterceptor } from "@nestjs/platform-express";
-import { isAdminTokenValid, matchRoute, type RouteMethod, type UploadedFile as RouteUploadedFile } from "./routes.js";
+import { authorizeRoute, matchRoute, type RouteMethod, type UploadedFile as RouteUploadedFile } from "./routes.js";
 import { WorkspaceService } from "./workspace.service.js";
 
 type ExpressLikeRequest = {
@@ -36,7 +36,7 @@ export class RunsController {
     method: RouteMethod,
     request: ExpressLikeRequest,
     body: unknown,
-    headers: { authorization?: string; token?: string },
+    headers: { authorization?: string | null; token?: string | null },
     file?: RouteUploadedFile
   ) {
     const url = new URL(request.originalUrl ?? request.url, "http://127.0.0.1");
@@ -44,9 +44,8 @@ export class RunsController {
     const match = matchRoute(method, segments);
     if (!match) throw new NotFoundException("接口不存在");
 
-    if (match.route.adminOnly && !isAdminTokenValid(headers.token || headers.authorization)) {
-      throw new UnauthorizedException("工作区快照接口未授权");
-    }
+    const access = authorizeRoute(match.route, headers);
+    if (!access.allowed) throw new UnauthorizedException(access.reason);
 
     return match.route.handler({
       service: this.workspace,
@@ -61,7 +60,7 @@ export class RunsController {
   handleGet(
     @Req() request: ExpressLikeRequest,
     @Headers("authorization") authorization?: string,
-    @Headers("x-workspace-admin-token") token?: string
+    @Headers("x-workspace-token") token?: string
   ) {
     return this.dispatch("GET", request, undefined, { authorization, token });
   }
@@ -74,7 +73,7 @@ export class RunsController {
     @Req() request: ExpressLikeRequest,
     @Body() body: unknown,
     @Headers("authorization") authorization?: string,
-    @Headers("x-workspace-admin-token") token?: string,
+    @Headers("x-workspace-token") token?: string,
     @UploadedFile() file?: RouteUploadedFile
   ) {
     return this.dispatch("POST", request, body, { authorization, token }, file);
@@ -85,7 +84,7 @@ export class RunsController {
     @Req() request: ExpressLikeRequest,
     @Body() body: unknown,
     @Headers("authorization") authorization?: string,
-    @Headers("x-workspace-admin-token") token?: string
+    @Headers("x-workspace-token") token?: string
   ) {
     return this.dispatch("PATCH", request, body, { authorization, token });
   }

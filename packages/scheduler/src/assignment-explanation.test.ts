@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import type { Person } from "@inspection/domain";
 import { createAcceptanceFixture } from "./acceptance-fixtures.js";
 import {
   assignmentBasisExplanations,
@@ -6,7 +7,9 @@ import {
   explainAssignmentBasis
 } from "./assignment-explanation.js";
 import { createDecisionExplanations } from "./decision-explanations.js";
-import { pickAssignee } from "./people.js";
+import { defaultAssignmentPriority, deptSpecialtyTag, pickAssignee } from "./people.js";
+import { businessRuleItems } from "./business-rules.js";
+import { defaultRuleSet } from "./rulesets.js";
 import { generateRun } from "./scheduler.js";
 
 const now = "2026-05-29T08:00:00.000Z";
@@ -92,12 +95,12 @@ describe("why this inspection went to this person", () => {
       assigneePoolMode: "sampleMaintainers",
       now
     });
-    // T04 一路走到负荷均衡才落位，前面每一步都该被列为未命中
-    const logs = run.decisionLogs.filter((log) => log.projectId === "T04");
+    // T11 一路走到负荷均衡才落位，前面每一步都该被列为未命中
+    const logs = run.decisionLogs.filter((log) => log.projectId === "T11");
     const explanations = createDecisionExplanations({
-      project: fixture.projects.find((project) => project.id === "T04")!,
+      project: fixture.projects.find((project) => project.id === "T11")!,
       logs,
-      tasks: run.tasks.filter((task) => task.projectId === "T04"),
+      tasks: run.tasks.filter((task) => task.projectId === "T11"),
       conflicts: run.conflicts
     });
     const assignee = explanations.find((item) => item.step === "assignee")!;
@@ -113,5 +116,76 @@ describe("why this inspection went to this person", () => {
     const result = pickAssignee(project, [], "asset7", new Map(), ["ownership_group", "load_balance"], true);
     const explanation = explainAssignmentBasis(result.basis);
     expect(explanation.requiresManual).toBe(true);
+  });
+});
+
+describe("assignment priority chain", () => {
+  const base = () => createAcceptanceFixture().projects.find((project) => project.id === "T05")!;
+  const person = (overrides: Partial<Person>): Person => ({
+    id: "p-1",
+    name: "测试人员",
+    baseCity: "深圳",
+    dept: "资产管理部",
+    specialTags: [],
+    longTermGroupIds: [],
+    longTermProjectIds: [],
+    isActive: true,
+    activeFrom: null,
+    activeTo: null,
+    pool: ["asset7"],
+    ...overrides
+  });
+
+  it("runs 长期负责项目 first — it was missing from the chain entirely", () => {
+    expect(defaultAssignmentPriority[0]).toBe("ownership_project");
+    const project = { ...base(), id: "OWN-1", dept: "资产管理部" };
+    const result = pickAssignee(
+      project,
+      [person({ id: "owner", name: "长期负责人", longTermProjectIds: ["OWN-1"] }), person({ id: "other", name: "其他人" })],
+      "asset7",
+      new Map()
+    );
+    expect(result.basis).toBe("A-1 长期负责项目");
+    expect(result.person?.name).toBe("长期负责人");
+  });
+
+  it("puts 集团归属 ahead of 存量项目原维护人, per the confirmed business order", () => {
+    expect(defaultAssignmentPriority.indexOf("ownership_group")).toBeLessThan(
+      defaultAssignmentPriority.indexOf("maintainer")
+    );
+  });
+
+  it("matches a 业务部门归口 tag against the project's business unit", () => {
+    const project = { ...base(), id: "DEPT-1", dept: "绿色金融部", bizType: "leaseback" as const, isNpl: false };
+    const result = pickAssignee(
+      project,
+      [person({ id: "green", name: "绿金归口人", specialTags: [deptSpecialtyTag("绿色金融部")] }), person({ id: "other", name: "其他人" })],
+      "asset7",
+      new Map()
+    );
+    expect(result.basis).toBe("A-2 绿色金融部归口");
+    expect(result.person?.name).toBe("绿金归口人");
+  });
+
+  it("does not match a 业务部门归口 tag for a different business unit", () => {
+    const project = { ...base(), id: "DEPT-2", dept: "北京分公司", bizType: "leaseback" as const, isNpl: false };
+    const result = pickAssignee(
+      project,
+      [person({ id: "green", name: "绿金归口人", specialTags: [deptSpecialtyTag("绿色金融部")] })],
+      "asset7",
+      new Map()
+    );
+    expect(result.basis).toBe("A-4 负荷参考");
+  });
+
+  it("keeps only genuine exceptions as per-rule overrides", () => {
+    // 收敛前有 14 条 per-rule 链，其中 13 条只是复述默认链。
+    const overrides = businessRuleItems.filter((item) => item.assignmentPriority);
+    expect(overrides).toHaveLength(1);
+    // 唯一的例外：新增项目优先走医疗健康默认负责人（业务反馈「新增即是医疗又是直租选严浩」）
+    expect(overrides[0]!.technicalRuleId).toBe("N1");
+    expect(overrides[0]!.assignmentPriority?.[0]).toBe("healthcare_default");
+    // 频次规则集本身不再携带任何链覆盖
+    expect(defaultRuleSet.rules.filter((rule) => rule.assignmentPriority)).toHaveLength(0);
   });
 });
