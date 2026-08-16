@@ -384,8 +384,8 @@ export const workspaceReplicaWarning = (replicas = process.env.WORKSPACE_REPLICA
 
 /**
  * 生产环境缺持久化路径或多副本时拒绝启动；非生产只告警。
- * 判定集中在这里，两个宿主（Nest `main.ts` 与 Next `workspace-runtime.ts`）共用，
- * 避免只改 API 进程、生产实际跑的 Web 宿主仍悄悄丢数据。
+ * 判定集中在这里，三个入口共用：Nest `main.ts`、Next 启动钩子 `instrumentation.ts`、
+ * 以及 Next 懒加载兜底 `workspace-runtime.ts`。避免只改 API 进程、生产实际跑的 Web 宿主仍悄悄丢数据。
  */
 export const enforceWorkspaceRuntimeGuards = () => {
   const persistence = workspacePersistenceWarning();
