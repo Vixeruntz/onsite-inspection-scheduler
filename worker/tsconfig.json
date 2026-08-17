@@ -1,0 +1,15 @@
+{
+  "extends": "../tsconfig.base.json",
+  "compilerOptions": {
+    "composite": true,
+    "noEmit": true,
+    "incremental": true,
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    // Worker 跑在 workerd 上，不是 Node：这里换成 Cloudflare 的全局类型，
+    // 否则 DurableObjectNamespace 之类的类型找不到，文件会静默失去类型检查。
+    "types": ["@cloudflare/workers-types"],
+    "lib": ["ESNext"]
+  },
+  "include": ["**/*.ts"]
+}

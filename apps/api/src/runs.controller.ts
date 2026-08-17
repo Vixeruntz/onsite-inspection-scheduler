@@ -42,7 +42,7 @@ const decodeOperator = (raw: string | null | undefined) => {
 export class RunsController {
   constructor(@Inject(WorkspaceService) private readonly workspace: WorkspaceService) {}
 
-  private dispatch(
+  private async dispatch(
     method: RouteMethod,
     request: ExpressLikeRequest,
     body: unknown,
@@ -57,16 +57,24 @@ export class RunsController {
     const access = authorizeRoute(match.route, headers);
     if (!access.allowed) throw new UnauthorizedException(access.reason);
 
+    // Cloudflare 上磁盘是临时的，真相在远端快照，必须先拉齐再响应。未配远端时是空操作。
+    await this.workspace.hydrateFromRemote();
+
     // 操作人标识：归属而非鉴权，仅用于审计留痕。写操作才记，GET 不改数据。
     if (method !== "GET") this.workspace.setOperator(decodeOperator(headers.operator));
 
-    return match.route.handler({
+    const result = await match.route.handler({
       service: this.workspace,
       params: match.params,
       query: url.searchParams,
       body,
       file
     });
+
+    // 快照没落到远端之前不返回响应。
+    await this.workspace.flushToRemote();
+
+    return result;
   }
 
   @Get("*")

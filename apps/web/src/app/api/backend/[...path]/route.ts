@@ -1,6 +1,6 @@
 import { matchRoute, type RouteMethod, type UploadedFile } from "../../../../../../api/src/routes.js";
 import { authorizeRequest } from "../../../request-access.js";
-import { workspaceService } from "../workspace-runtime.js";
+import { readyWorkspaceService, workspaceService } from "../workspace-runtime.js";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -67,22 +67,28 @@ const dispatch = async (request: Request, context: RouteContext, method: RouteMe
     const access = authorizeRequest(request, match.route);
     if (!access.allowed) return json({ error: access.reason }, access.status);
 
+    const service = await readyWorkspaceService();
+
     // 写操作才记操作人：GET 不改数据，没有留痕可言。
-    if (method !== "GET") workspaceService().setOperator(decodeOperator(request.headers.get("x-operator")));
+    if (method !== "GET") service.setOperator(decodeOperator(request.headers.get("x-operator")));
 
     const payload = match.route.multipart
       ? { body: undefined, file: await readUploadedFile(request) }
       : { body: method === "GET" ? undefined : await readJsonBody(request), file: undefined };
 
-    return json(
-      await match.route.handler({
-        service: workspaceService(),
-        params: match.params,
-        query: new URL(request.url).searchParams,
-        body: payload.body,
-        file: payload.file
-      })
-    );
+    const result = await match.route.handler({
+      service,
+      params: match.params,
+      query: new URL(request.url).searchParams,
+      body: payload.body,
+      file: payload.file
+    });
+
+    // 快照没落到远端之前不返回响应。失败就让这次请求失败，
+    // 不要在数据其实没保住的情况下告诉用户「已保存」。
+    await service.flushToRemote();
+
+    return json(result);
   } catch (error) {
     return jsonError(error);
   }

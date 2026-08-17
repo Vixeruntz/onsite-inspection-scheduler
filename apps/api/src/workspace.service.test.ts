@@ -335,7 +335,7 @@ describe("WorkspaceService snapshot persistence", () => {
 describe("Workspace snapshot admin token", () => {
   const snapshotRequest = { url: "/admin/workspace-snapshot" };
 
-  it("exposes persistence status on the admin workspace-state route", () => {
+  it("exposes persistence status on the admin workspace-state route", async () => {
     process.env.WORKSPACE_ADMIN_TOKEN = "secret-token";
     const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "inspection-workspace-"));
     const statePath = path.join(tempDir, "workspace-state.json");
@@ -344,7 +344,7 @@ describe("Workspace snapshot admin token", () => {
     service.updateProject("T27", { name: "落盘可观测" });
     const controller = new RunsController(service);
 
-    const status = controller.handleGet({ url: "/admin/workspace-state" }, "Bearer secret-token", undefined) as {
+    const status = (await controller.handleGet({ url: "/admin/workspace-state" }, "Bearer secret-token", undefined)) as {
       statePath: string;
       lastPersistedAt: string;
       bytes: number;
@@ -358,41 +358,41 @@ describe("Workspace snapshot admin token", () => {
     fs.rmSync(tempDir, { recursive: true, force: true });
   });
 
-  it("rejects snapshot export without the configured admin token", () => {
+  it("rejects snapshot export without the configured admin token", async () => {
     process.env.WORKSPACE_ADMIN_TOKEN = "secret-token";
     const controller = new RunsController(new WorkspaceService());
 
-    expect(() => controller.handleGet(snapshotRequest, undefined, undefined)).toThrow("工作区快照接口未授权");
-    expect(() => controller.handleGet(snapshotRequest, "Bearer wrong-token", undefined)).toThrow("工作区快照接口未授权");
+    await expect(controller.handleGet(snapshotRequest, undefined, undefined)).rejects.toThrow("工作区快照接口未授权");
+    await expect(controller.handleGet(snapshotRequest, "Bearer wrong-token", undefined)).rejects.toThrow("工作区快照接口未授权");
 
-    const snapshot = controller.handleGet(snapshotRequest, "Bearer secret-token", undefined) as ReturnType<
+    const snapshot = (await controller.handleGet(snapshotRequest, "Bearer secret-token", undefined)) as ReturnType<
       WorkspaceService["workspaceSnapshot"]
     >;
     expect(snapshot.workspace.projects.length).toBeGreaterThan(0);
   });
 
-  it("accepts the token from the x-workspace-admin-token header as well", () => {
+  it("accepts the token from the x-workspace-admin-token header as well", async () => {
     process.env.WORKSPACE_ADMIN_TOKEN = "secret-token";
     const controller = new RunsController(new WorkspaceService());
 
-    const snapshot = controller.handleGet(snapshotRequest, undefined, "secret-token") as ReturnType<
+    const snapshot = (await controller.handleGet(snapshotRequest, undefined, "secret-token")) as ReturnType<
       WorkspaceService["workspaceSnapshot"]
     >;
     expect(snapshot.workspace.projects.length).toBeGreaterThan(0);
   });
 
-  it("serves non-admin routes through the same dispatcher without a token", () => {
+  it("serves non-admin routes through the same dispatcher without a token", async () => {
     process.env.WORKSPACE_ADMIN_TOKEN = "secret-token";
     const controller = new RunsController(new WorkspaceService());
 
-    const summary = controller.handleGet({ url: "/workspace" }, undefined, undefined) as ReturnType<
+    const summary = (await controller.handleGet({ url: "/workspace" }, undefined, undefined)) as ReturnType<
       WorkspaceService["summary"]
     >;
     expect(summary.projects.length).toBeGreaterThan(0);
   });
 
-  it("returns 404 for unknown paths instead of silently succeeding", () => {
+  it("returns 404 for unknown paths instead of silently succeeding", async () => {
     const controller = new RunsController(new WorkspaceService());
-    expect(() => controller.handleGet({ url: "/nope/nope" }, undefined, undefined)).toThrow("接口不存在");
+    await expect(controller.handleGet({ url: "/nope/nope" }, undefined, undefined)).rejects.toThrow("接口不存在");
   });
 });

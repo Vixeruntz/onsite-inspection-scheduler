@@ -1,6 +1,12 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { BadRequestException } from "@nestjs/common";
+import {
+  ephemeralDiskGuardMessage,
+  remoteSnapshotConfigured,
+  resolveRemoteSnapshotStore,
+  type RemoteSnapshotStore
+} from "./snapshot-store.js";
 import type {
   AssigneePoolMode,
   Person,
@@ -136,6 +142,20 @@ export class WorkspaceService {
    */
   private operator = "未标识操作人";
 
+  /**
+   * 远端快照存储。Cloudflare 上没有持久磁盘，本地文件只当缓存，真相在 R2。
+   * 未配置时为 null，行为与之前完全一致（纯文件持久化）。
+   */
+  private readonly remote: RemoteSnapshotStore | null = resolveRemoteSnapshotStore();
+
+  /** 本地已写入但尚未推到远端。请求边界据此决定要不要 flush。 */
+  private remoteDirty = false;
+
+  /** 最近一次成功推送远端的时间，进 admin/workspace-state 供运维确认持久化真的在发生。 */
+  private remoteSyncedAt: string | null = null;
+
+  private remoteHydrated = false;
+
   setOperator(operator: string | null | undefined) {
     const trimmed = operator?.trim();
     this.operator = trimmed && trimmed.length <= 64 ? trimmed : "未标识操作人";
@@ -159,6 +179,35 @@ export class WorkspaceService {
   }
 
   /**
+   * 从远端拉回快照覆盖内存状态。必须在对外提供服务之前 await 完成，
+   * 否则新容器会先用空工作区响应请求，再被后到的远端数据覆盖。
+   * 幂等：只在进程生命周期内执行一次。
+   */
+  async hydrateFromRemote() {
+    if (!this.remote || this.remoteHydrated) return;
+    this.remoteHydrated = true;
+    const text = await this.remote.load();
+    if (!text) return;
+    this.applyWorkspaceSnapshot(JSON.parse(text) as WorkspaceSnapshot);
+    this.remoteSyncedAt = new Date().toISOString();
+  }
+
+  /**
+   * 把本地快照推到远端。在路由边界 await：快照没落到 R2 之前不返回响应。
+   * 失败就让这次请求失败——宁可报错，也不要给出「已保存」的假象。
+   */
+  async flushToRemote() {
+    if (!this.remote || !this.remoteDirty) return;
+    await this.remote.save(`${JSON.stringify(this.workspaceSnapshot(), null, 2)}\n`);
+    this.remoteDirty = false;
+    this.remoteSyncedAt = new Date().toISOString();
+  }
+
+  hasPendingRemoteWrite() {
+    return Boolean(this.remote) && this.remoteDirty;
+  }
+
+  /**
    * C3 启动守卫 —— 本期不落 PostgreSQL，全部状态存于单进程内存 + 文件快照，
    * 因此「快照必须可靠」是这个取舍成立的前提。
    *
@@ -171,13 +220,16 @@ export class WorkspaceService {
   private assertPersistenceConfigured() {
     if (process.env.NODE_ENV !== "production") return;
     if (process.env.ALLOW_EPHEMERAL_WORKSPACE === "true") return;
+    // 配了 R2 就已经有持久化了，本地文件此时只是缓存，可以没有。
+    if (remoteSnapshotConfigured()) return;
     if (!this.statePath) {
       throw new Error(
         [
-          "拒绝启动：生产环境未配置 WORKSPACE_STATE_PATH。",
+          "拒绝启动：生产环境既未配置 WORKSPACE_STATE_PATH，也未配置 R2 远端快照。",
           "本服务当前不使用数据库，全部数据依赖该路径的文件快照；",
           "未配置时所有修改仅存于内存，进程重启后会全部丢失。",
-          "请指向一个持久化卷上的路径，例如 WORKSPACE_STATE_PATH=/data/workspace.json。",
+          "有持久卷时指向卷上的路径，例如 WORKSPACE_STATE_PATH=/data/workspace.json；",
+          "Cloudflare 等无持久磁盘的平台请改配 R2（见 snapshot-store.ts 的四个 R2_* 变量）。",
           "确认只是临时演示、可接受重启丢数据时，设置 ALLOW_EPHEMERAL_WORKSPACE=true 跳过本检查。"
         ].join("\n")
       );
@@ -243,7 +295,8 @@ export class WorkspaceService {
         statePath: null,
         lastPersistedAt: null,
         bytes: 0,
-        backupCount: 0
+        backupCount: 0,
+        ...this.remoteStatusFields()
       };
     }
     if (!fs.existsSync(this.statePath)) {
@@ -251,7 +304,8 @@ export class WorkspaceService {
         statePath: this.statePath,
         lastPersistedAt: null,
         bytes: 0,
-        backupCount: backups.length
+        backupCount: backups.length,
+        ...this.remoteStatusFields()
       };
     }
     const stat = fs.statSync(this.statePath);
@@ -259,7 +313,18 @@ export class WorkspaceService {
       statePath: this.statePath,
       lastPersistedAt: stat.mtime.toISOString(),
       bytes: stat.size,
-      backupCount: backups.length
+      backupCount: backups.length,
+      ...this.remoteStatusFields()
+    };
+  }
+
+  /** 远端持久化的可观测字段。没配远端时明确回 configured: false，不要留空让人误判。 */
+  private remoteStatusFields() {
+    return {
+      remoteConfigured: Boolean(this.remote),
+      remoteLocation: this.remote?.location ?? null,
+      remoteSyncedAt: this.remoteSyncedAt,
+      remotePendingWrite: this.remoteDirty && Boolean(this.remote)
     };
   }
 
@@ -359,6 +424,8 @@ export class WorkspaceService {
   }
 
   private persistState() {
+    // 远端存储与本地文件互不依赖：只配 R2 不配 WORKSPACE_STATE_PATH 也要能工作。
+    this.remoteDirty = true;
     if (!this.statePath) return;
     const targetDir = path.dirname(this.statePath);
     fs.mkdirSync(targetDir, { recursive: true });

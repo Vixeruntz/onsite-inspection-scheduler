@@ -17,3 +17,15 @@ export const workspaceService = () => {
   return globalWorkspace.__inspectionWorkspaceService;
 };
 
+/**
+ * 取工作区，并确保已从远端快照拉齐。
+ *
+ * Cloudflare 上容器磁盘是临时的，新实例起来时本地没有快照，真相在 R2。
+ * 必须在响应任何请求之前 await 完成，否则会先用空工作区答一次，再被远端数据覆盖。
+ * hydrateFromRemote 自身幂等，未配 R2 时是空操作。
+ */
+export const readyWorkspaceService = async () => {
+  const service = workspaceService();
+  await service.hydrateFromRemote();
+  return service;
+};

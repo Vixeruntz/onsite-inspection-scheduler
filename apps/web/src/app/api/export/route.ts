@@ -2,7 +2,7 @@ import { runToWorkbook, workbookToBuffer } from "@inspection/scheduler";
 import type { Project, SchedulingRun } from "@inspection/domain";
 import { type RouteDefinition } from "../../../../../api/src/routes.js";
 import { authorizeRequest } from "../../request-access.js";
-import { workspaceService } from "../backend/workspace-runtime.js";
+import { readyWorkspaceService } from "../backend/workspace-runtime.js";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -58,7 +58,7 @@ export const GET = async (request: Request) => {
   let workspace: WorkspaceExportSummary;
   try {
     // 与 /api/backend 共用进程内单例。原先 HTTP 回环不带令牌，开鉴权后会被挡成 401，导出再误报 503。
-    workspace = workspaceService().summary();
+    workspace = (await readyWorkspaceService()).summary();
   } catch {
     return jsonError("后台数据不可用，无法导出当前方案", 503);
   }

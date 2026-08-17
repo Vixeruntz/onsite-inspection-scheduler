@@ -108,7 +108,9 @@ check_deploy_env() {
 }
 
 build_sae_envs() {
-  WORKSPACE_ADMIN_TOKEN="$WORKSPACE_ADMIN_TOKEN" WORKSPACE_STATE_PATH="$WORKSPACE_STATE_PATH" node <<'NODE'
+  WORKSPACE_ADMIN_TOKEN="$WORKSPACE_ADMIN_TOKEN" WORKSPACE_STATE_PATH="$WORKSPACE_STATE_PATH" \
+  WORKSPACE_ACCESS_TOKEN="${WORKSPACE_ACCESS_TOKEN:-}" WORKSPACE_UI_PASSWORD="${WORKSPACE_UI_PASSWORD:-}" \
+  WORKSPACE_SESSION_SECRET="${WORKSPACE_SESSION_SECRET:-}" node <<'NODE'
 const env = {
   NODE_ENV: "production",
   PORT: "3000",
@@ -117,7 +119,12 @@ const env = {
   NEXT_PUBLIC_API_BASE_URL: "/api/backend",
   API_BASE_URL: "http://127.0.0.1:3000/api/backend",
   WORKSPACE_ADMIN_TOKEN: process.env.WORKSPACE_ADMIN_TOKEN,
-  WORKSPACE_STATE_PATH: process.env.WORKSPACE_STATE_PATH
+  WORKSPACE_STATE_PATH: process.env.WORKSPACE_STATE_PATH,
+  // 业务接口令牌与界面共享口令。此前这里只有 ADMIN_TOKEN，
+  // 导致容器化部署时业务接口其实是敞开的、界面口令门也没启用。
+  WORKSPACE_ACCESS_TOKEN: process.env.WORKSPACE_ACCESS_TOKEN,
+  WORKSPACE_UI_PASSWORD: process.env.WORKSPACE_UI_PASSWORD,
+  WORKSPACE_SESSION_SECRET: process.env.WORKSPACE_SESSION_SECRET
 };
 console.log(JSON.stringify(Object.entries(env).map(([name, value]) => ({ name, value: String(value) }))));
 NODE

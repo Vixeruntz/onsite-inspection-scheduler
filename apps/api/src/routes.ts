@@ -392,10 +392,12 @@ export const enforceWorkspaceRuntimeGuards = () => {
   if (process.env.NODE_ENV === "production") {
     const fatal = [persistence, replica].filter((item): item is string => Boolean(item));
     if (fatal.length > 0) {
-      for (const message of fatal) {
-        console.error(`拒绝启动：${message}`);
-      }
-      process.exit(1);
+      const reason = fatal.map((message) => `拒绝启动：${message}`).join("\n");
+      console.error(reason);
+      // 抛错而不是 process.exit：后者在 Cloudflare Workers 上会变成
+      // "The Node.js process.exit(1) API was called" 并让每个请求 500——包括
+      // /api/health，于是容器探针报健康、实际不可用。抛错则由宿主决定怎么失败。
+      throw new Error(reason);
     }
   }
 

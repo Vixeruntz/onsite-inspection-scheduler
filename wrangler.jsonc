@@ -1,0 +1,53 @@
+{
+  // Cloudflare Containers 部署配置。
+  //
+  // 放在仓库根目录而不是 apps/web，是因为 image 指向的 Dockerfile 需要整个
+  // monorepo 作为构建上下文（它要 COPY 四个 workspace 的 package.json）。
+  //
+  // 不要改用 Workers（OpenNext）跑这个应用：Workers 上 node:fs 是虚拟的，
+  // 写入不报错也不落盘，会造成静默数据丢失。详见 worker/index.ts 的注释。
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "onsite-inspection-scheduler",
+  "main": "worker/index.ts",
+  "compatibility_date": "2026-06-17",
+  "observability": {
+    "enabled": true
+  },
+
+  "containers": [
+    {
+      "class_name": "InspectionSchedulerContainer",
+      "image": "./Dockerfile",
+      // standard-1：1/2 vCPU、4 GiB 内存。排期引擎要在内存里跑 304 个项目的
+      // 全量规则求值并生成决策日志，lite 的 256 MiB 不够。
+      "instance_type": "standard-1",
+      // 工作区是进程内单例，只能有一个实例。约束在 worker/index.ts 里靠
+      // getByName(SINGLETON_ID) 保证，这里再兜一道。
+      "max_instances": 1
+    }
+  ],
+
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "INSPECTION_SCHEDULER",
+        "class_name": "InspectionSchedulerContainer"
+      }
+    ]
+  },
+
+  "migrations": [
+    {
+      "tag": "v1",
+      "new_sqlite_classes": ["InspectionSchedulerContainer"]
+    }
+  ],
+
+  // 非机密配置。机密（WORKSPACE_ACCESS_TOKEN、WORKSPACE_UI_PASSWORD、
+  // R2_ACCESS_KEY_ID、R2_SECRET_ACCESS_KEY）必须用 `wrangler secret put` 下发，
+  // 不要写进本文件——它进版本库。
+  "vars": {
+    "NODE_ENV": "production",
+    "NEXT_TELEMETRY_DISABLED": "1"
+  }
+}

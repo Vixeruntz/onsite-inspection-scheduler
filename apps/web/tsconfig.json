@@ -19,6 +19,7 @@
     "**/*.tsx",
     "../api/src/workspace.service.ts",
     "../api/src/routes.ts",
+    "../api/src/snapshot-store.ts",
     ".next/types/**/*.ts"
   ],
   "references": [

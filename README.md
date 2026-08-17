@@ -26,19 +26,24 @@ npm run dev:api
 由此产生两条不可绕过的约束：
 
 1. **必须单实例部署，且不得水平扩容。** 多副本会各持一份状态，导致数据分叉且无任何报错。
-2. **必须配置 `WORKSPACE_STATE_PATH` 指向持久化卷上的路径。** 未配置时所有修改仅存于内存，
-   进程重启后全部消失。生产环境下服务会**拒绝启动**并说明原因
-   （确属临时演示可用 `ALLOW_EPHEMERAL_WORKSPACE=true` 跳过）。
+2. **必须配置持久化去处**，二者之一：有持久卷时用 `WORKSPACE_STATE_PATH` 指向卷上的路径；
+   没有持久磁盘的平台（Cloudflare）配 R2 的四个 `R2_*` 变量。两者都没配时，生产环境下
+   服务会**拒绝启动**并说明原因（确属临时演示可用 `ALLOW_EPHEMERAL_WORKSPACE=true` 跳过）。
 
-因此**生产环境请使用 `docker-compose` 单容器 + 卷**（见下方 Docker 一节）。
-Vercel / Cloudflare 属于多 isolate、文件系统不可写的环境，
-**仅适合演示，不能承载真实数据**。
+两条支持的生产形态：
+
+- **`docker-compose` 单容器 + 卷**（见下方 Docker 一节），用 `WORKSPACE_STATE_PATH`。
+- **Cloudflare Containers + R2**（见「Cloudflare 部署说明」），单实例由平台保证。
+
+**Cloudflare Workers（OpenNext）不可用**，且失败方式很隐蔽：那里的 `node:fs` 是虚拟的，
+写入不报错也不落盘，接口全 200、守卫认为已配置、重启后数据全没。相关配置已从仓库移除。
 
 改用 PostgreSQL 的触发条件：出现第二个并发使用者、需要多副本、
 快照超过 50 MB、落盘阻塞超过 100 ms，或审计要求数据库级 append-only 保证。
+（Cloudflare 形态下每次写操作都要整份上传 R2，这个成本本身就是接库的理由之一。）
 `prisma/schema.prisma` 已备好，届时按其迁移即可。
 
-## Lovable / 云部署说明
+## 工程结构
 
 这是一个 npm workspaces monorepo：
 
@@ -63,24 +68,75 @@ npm run build --workspace @inspection/web
 apps/web/.next
 ```
 
-根目录的 `vercel.json` 已包含 Vercel 构建配置，也可作为其他平台识别项目结构的参考。
+根目录 `vercel.json` 是早期遗留的 Vercel 配置。当前部署形态是 Cloudflare Containers，见下一节。
 
 ## Cloudflare 部署说明
 
-当前项目已配置 Cloudflare OpenNext 适配器，可部署为 Cloudflare Worker：
+部署形态是 **Cloudflare Containers**：Worker 只做入口转发，应用本体在容器里以真正的
+Node 运行时跑（`Dockerfile`）。
 
 ```bash
-npm install
-npm run cf:build --workspace @inspection/web
-npm run cf:deploy --workspace @inspection/web
+npm run cf:deploy   # wrangler deploy，会先构建镜像（需要本机 Docker 在运行）
+npm run cf:dev      # 本地跑容器
+npm run cf:logs     # 实时日志
 ```
 
-相关配置文件：
+配置文件：根目录 `wrangler.jsonc` 与 `worker/index.ts`。
 
-- `apps/web/open-next.config.ts`
-- `apps/web/wrangler.toml`
+### 为什么不用 Workers（OpenNext）
 
-注意：普通 `workers.dev` 或 Cloudflare 全球网络部署不等同于中国内地生产可用。若目标用户主要在中国内地，需要使用自有域名，并按 Cloudflare China Network 要求完成 ICP 备案/许可证、域名接入和中国网络开通。未开通 China Network 前，只能作为全球访问或临时演示入口。
+**这条路会静默丢数据，已从仓库移除。** Workers 上 `node:fs` 是虚拟的：`mkdirSync`、
+`accessSync(W_OK)`、`writeFileSync` 全都不报错，但什么都没写。实测表现是接口全部
+返回 200、启动守卫认为持久化已配置、`admin/workspace-state` 还会报告一个路径——
+然后重启后数据全没。判断一个部署形态可用与否不能只看构建通过和首页能开。
+
+### 快照必须放 R2
+
+Containers 的磁盘也是临时的（官方文档：`Disk persistence: None`），**休眠、发布新版本、
+容器重启，三者任一发生即重置**。因此容器本地的 `WORKSPACE_STATE_PATH` 只当缓存，
+真相在 R2：
+
+- 容器启动时从 R2 拉回快照（`hydrateFromRemote`），拉齐之前不响应请求
+- 每次写操作在**请求边界**把快照推回 R2（`flushToRemote`），推送失败则这次请求失败
+
+宁可让修改报错，也不要在数据其实没保住的情况下显示「已保存」。实现见
+`apps/api/src/snapshot-store.ts`，R2 侧同样保留最近 3 代备份。
+
+必须配置的四个变量（缺任一个视为未配置，生产下会拒绝启动）：
+
+```bash
+npx wrangler secret put R2_ACCESS_KEY_ID
+npx wrangler secret put R2_SECRET_ACCESS_KEY
+npx wrangler secret put R2_ACCOUNT_ID
+npx wrangler secret put R2_BUCKET
+```
+
+可选：`R2_SNAPSHOT_KEY`（默认 `workspace-state.json`）、`R2_RETRIES`（默认 2 次；
+aws4fetch 默认重试 10 次并指数退避，放在请求边界会让界面长时间卡住）。
+
+连同鉴权，生产至少要下发这几项：
+
+```bash
+npx wrangler secret put WORKSPACE_ACCESS_TOKEN
+npx wrangler secret put WORKSPACE_UI_PASSWORD
+npx wrangler secret put WORKSPACE_ADMIN_TOKEN
+```
+
+机密只能走 `wrangler secret put`，不要写进 `wrangler.jsonc`——那个文件进版本库。
+容器是独立进程，不会自动继承 Worker 的 env，转发白名单在 `worker/index.ts` 的
+`FORWARDED_ENV`；新增变量要同时加进那个列表。
+
+### 单副本约束由平台保证
+
+工作区是进程内单例。`worker/index.ts` 用 `getByName("workspace")` 固定取同一个命名
+实例，`wrangler.jsonc` 里 `max_instances: 1` 再兜一道。这比原先只能靠
+`WORKSPACE_REPLICAS` 打告警更可靠。
+
+### 中国内地访问
+
+普通 `workers.dev` 或 Cloudflare 全球网络部署不等同于中国内地生产可用。若目标用户
+主要在中国内地，需要使用自有域名，并按 Cloudflare China Network 要求完成 ICP
+备案/许可证、域名接入和中国网络开通。未开通前只能作为全球访问或临时演示入口。
 
 生产模式可用 `PORT` 覆盖端口：
 
@@ -89,7 +145,9 @@ PORT=3001 npm run start:web
 PORT=4001 npm run start:api
 ```
 
-前端默认进入“年度准备中心”：先维护项目、人员、规则三类输入，再生成排期方案。API 与 Prisma schema 已按生产落库形态搭好，后续连接 PostgreSQL 后可切换为真实持久化。
+前端默认进入“年度准备中心”：先维护项目、人员、规则三类输入，再生成排期方案。
+API 与 Prisma schema 已按生产落库形态搭好，后续连接 PostgreSQL 后可切换为真实持久化——
+届时 R2 快照这一层可以退役。
 
 ## 输入维护优先流程
 
@@ -150,6 +208,8 @@ export WORKSPACE_UI_PASSWORD=$(openssl rand -hex 16)    # 浏览器界面共享�
 - 部署时保持单副本；把副本数传入 `WORKSPACE_REPLICAS`，启动时会做一次检查并告警。
 - 生产未配置 `WORKSPACE_STATE_PATH` 时同样告警——一次重启就会丢掉全部维护数据和排期结果。
 - `prisma/schema.prisma` 已按落库形态写好但尚未接线；要横向扩容需先接数据库。
+- Cloudflare Containers 形态下这条约束由平台保证：`worker/index.ts` 固定取同一个命名容器实例，
+  `wrangler.jsonc` 的 `max_instances: 1` 再兜一道，不再依赖人工不去扩容。
 
 ## 人员容量
 
