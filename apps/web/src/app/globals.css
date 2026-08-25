@@ -6716,3 +6716,28 @@ tr.selected-row td {
   outline: 2px solid var(--blue);
   outline-offset: 1px;
 }
+
+/* 待处理事项单元格：项目表与排期矩阵共用 */
+.project-todo-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 200px;
+}
+
+.project-todo-detail {
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.project-todo-owner {
+  font-size: 11px;
+}
+
+/* 列表页的待办汇总带：点击即筛选本页 */
+.todo-summary-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 12px;
+}

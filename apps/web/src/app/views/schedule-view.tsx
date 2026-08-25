@@ -7,19 +7,20 @@
  * 拆成可追溯的决策链：命中哪条规则、依据哪条制度、还差什么。
  */
 
-import { labelMaps, type DecisionExplanation, type Person, type Project, type SchedulingRun, type TagDefinition, type Task } from "@inspection/domain";
+import { labelMaps, type DecisionExplanation, type IssueBoard, type Person, type Project, type SchedulingRun, type TagDefinition, type Task } from "@inspection/domain";
 import { createDecisionExplanations, explainAssignmentBasis } from "@inspection/scheduler";
 import { AlertTriangle, CalendarDays, Check, ChevronRight, ListFilter, Lock, Search, ShieldCheck, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { monthTaskClasses, projectStatus, stepStatus, tasksForProject } from "../../lib/demo";
 import { businessRuleLabel, checkTypeText, citationLabel, compactDocName, isManualTask, runEditState, taskMissingItems, taskShortTitle, taskStatusLabel } from "../labels";
-import { assigneeFormValueForTask, matrixTaskStatusLabel, missingItemsBusinessText, taskArrangementStatus, taskWindowText } from "../plan-status";
+import { projectSchedulingReadiness } from "../readiness";
+import { assigneeFormValueForTask, issuesByProject, matrixTaskStatusLabel, missingItemsBusinessText, projectTodoSummary, taskArrangementStatus, taskWindowText, type ProjectTodo } from "../plan-status";
 import { type RouteState, type ScheduleFilter, type ScheduleFilterState, type View } from "../routing";
 import { readableApiError } from "../rule-drafts";
 import { emptyScheduleFilterState, manualAssigneeFilterValue, sameScheduleFilterState, scheduleFilterHasValue, scheduleFilterRouteParams, scheduleFilterStateFromRoute, toggleStringValue } from "../schedule-filters";
 import { assigneeDisplayNameForTask, normalizeScheduleFiltersForPersonTypes, personForTask, personTypesForPerson, projectMatchesScheduleFilters, schedulePersonTypeLabelsFromTagLibrary, scheduleProjectTypeFacetsFromTagLibrary, taskWithProjectMatchesScheduleFilters, type ScheduleFilterOptions } from "../schedule-model";
 import { tagNamesByCategory } from "../tags";
-import { AuditStrip, StatusDot, scrollToSectionElement } from "../ui/primitives";
+import { AuditStrip, ProjectTodoCell, StatusDot, scrollToSectionElement } from "../ui/primitives";
 import { WhatIfView } from "../views/capacity-views";
 import { WorkspaceRequest } from "../workspace-client";
 
@@ -245,7 +246,9 @@ export function ProjectMatrix({
   filters,
   filterBar,
   onlyIssues,
-  onSelect
+  todoByProject,
+  onSelect,
+  onNavigate
 }: {
   run: SchedulingRun;
   projects: Project[];
@@ -257,7 +260,10 @@ export function ProjectMatrix({
   filters: ScheduleFilterState;
   filterBar: React.ReactNode;
   onlyIssues: boolean;
+  /** 与项目维护页共用的待办结论，保证同一个项目两处口径一致。 */
+  todoByProject: Map<string, ProjectTodo>;
   onSelect: (id: string) => void;
+  onNavigate: (view: View, params?: RouteState) => void;
 }) {
   const [query, setQuery] = useState("");
   const projectById = useMemo(() => new Map(projects.map((project) => [project.id, project])), [projects]);
@@ -311,7 +317,7 @@ export function ProjectMatrix({
               <th>五步覆盖</th>
               <th>年度时间线</th>
               <th>负责人</th>
-              <th>状态</th>
+              <th>待处理事项</th>
             </tr>
           </thead>
           <tbody>
@@ -351,7 +357,9 @@ export function ProjectMatrix({
                   </td>
                   <td>{firstTask ? assigneeDisplayNameForTask(firstTask, personById, personByName) : "待人工"}</td>
                   <td>
-                    <span className="chip">{matrixTaskStatusLabel(row.status, row.tasks)}</span>
+                    {todoByProject.get(row.project.id)
+                      ? <ProjectTodoCell todo={todoByProject.get(row.project.id)!} onNavigate={onNavigate} />
+                      : <span className="chip">{matrixTaskStatusLabel(row.status, row.tasks)}</span>}
                     {selectedId === row.project.id ? <ChevronRight size={14} /> : null}
                   </td>
                 </tr>
@@ -1193,6 +1201,7 @@ export function ScheduleView({
   projects,
   people,
   tagLibrary,
+  issueBoard,
   selectedId,
   routeState,
   onSelect,
@@ -1204,12 +1213,26 @@ export function ScheduleView({
   projects: Project[];
   people: Person[];
   tagLibrary: TagDefinition[];
+  issueBoard: IssueBoard;
   selectedId: string;
   routeState: RouteState;
   onSelect: (id: string) => void;
   onNavigate: (view: View, params?: RouteState) => void;
   request: WorkspaceRequest;
 }) {
+  // 与项目维护页共用同一份待办结论：同一个项目在两处必须给出一致的说法和落点。
+  const todoIssuesByProject = useMemo(() => issuesByProject(issueBoard), [issueBoard]);
+  const todoByProject = useMemo(
+    () =>
+      new Map(
+        projects.map((project) => [
+          project.id,
+          projectTodoSummary(todoIssuesByProject.get(project.id) ?? [], projectSchedulingReadiness(project))
+        ])
+      ),
+    [projects, todoIssuesByProject]
+  );
+
   const [filterMode, setFilterMode] = useState<ScheduleFilter>(routeState.filter ?? null);
   const [scheduleFilters, setScheduleFilters] = useState<ScheduleFilterState>(() => scheduleFilterStateFromRoute(routeState));
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(routeState.task ?? null);
@@ -1422,6 +1445,8 @@ export function ScheduleView({
             selectedTaskId={selectedTaskId}
             filterMode={filterMode}
             filters={scheduleFilters}
+            todoByProject={todoByProject}
+            onNavigate={onNavigate}
             filterBar={
               <ScheduleFilterBar
                 filters={scheduleFilters}

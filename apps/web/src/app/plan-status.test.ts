@@ -1,6 +1,6 @@
 import type { PublishIssue, PublishIssueKind, Task } from "@inspection/domain";
 import { describe, expect, it } from "vitest";
-import { buildReleaseTodos, matrixTaskStatusLabel, releaseTodoFromIssue } from "./plan-status";
+import { buildReleaseTodos, issuesByProject, matrixTaskStatusLabel, projectTodoSummary, releaseTodoFromIssue } from "./plan-status";
 
 /**
  * 发布前待办的两条业务约束：
@@ -110,5 +110,55 @@ describe("matrixTaskStatusLabel", () => {
   it("没有任务时回落到规则层结论", () => {
     expect(matrixTaskStatusLabel("excluded", [])).toBe("免检");
     expect(matrixTaskStatusLabel("block", [])).toBe("阻断");
+  });
+});
+
+describe("projectTodoSummary", () => {
+  const readiness = (status: "ready" | "excluded" | "missing_fields") => ({
+    status,
+    statusLabel: status === "excluded" ? "本年免检" : "可排期",
+    frequencyBasis: "IN-1 零敞口项目不纳入检查"
+  });
+
+  it("没有待办且免检时说「本年免检」，不能显示成已就绪", () => {
+    const todo = projectTodoSummary([], readiness("excluded"));
+    expect(todo.label).toBe("本年免检");
+    expect(todo.tone).toBe("muted");
+    expect(todo.actions).toHaveLength(0);
+  });
+
+  it("没有待办且不免检时说已就绪", () => {
+    expect(projectTodoSummary([], readiness("ready")).label).toBe("已就绪");
+  });
+
+  it("同类多条要标出条数", () => {
+    const todo = projectTodoSummary([issue("manual_confirm"), issue("manual_confirm", { id: "b" })], readiness("ready"));
+    expect(todo.label).toBe("待人工确认 2 项");
+  });
+
+  it("阻断类优先于待人工，但另一类也要提示，避免处理完一类以为就完了", () => {
+    const todo = projectTodoSummary([issue("manual_confirm"), issue("project_data_gap", { id: "b" })], readiness("ready"));
+    expect(todo.label).toBe("待补客户数据");
+    expect(todo.detail).toContain("待人工确认");
+    expect(todo.actions).toHaveLength(2);
+  });
+
+  it("每一类都给出落点，且落点与发布前待办一致", () => {
+    const todo = projectTodoSummary([issue("rule_gap", { technicalRuleId: "R15" })], readiness("ready"));
+    expect(todo.actions[0]?.target.view).toBe("rulesInput");
+    expect(todo.actions[0]?.target.params).toMatchObject({ rule: "R15", panel: "draft" });
+  });
+
+  it("制度未量化的口径要带上确认人", () => {
+    const owner = { role: "asset_management_head" as const, roleLabel: "资产管理部负责人", personId: "p1", personName: "徐珺" };
+    const todo = projectTodoSummary([issue("manual_confirm", { confirmOwner: owner })], readiness("ready"));
+    expect(todo.owner).toBe("资产管理部负责人 · 徐珺");
+  });
+
+  it("口径类待办跨项目聚合，每个受影响项目都要出现", () => {
+    const board = { runId: "r", summary: {} as never, issues: [issue("rule_gap", { projectIds: ["P-1", "P-2"] })] };
+    const byProject = issuesByProject(board);
+    expect(byProject.get("P-1")).toHaveLength(1);
+    expect(byProject.get("P-2")).toHaveLength(1);
   });
 });

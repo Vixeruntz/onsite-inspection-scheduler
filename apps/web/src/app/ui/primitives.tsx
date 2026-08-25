@@ -13,6 +13,7 @@ import { AlertTriangle, Check, Lock, X } from "lucide-react";
 import { projectStatus, statusLabel } from "../../lib/demo";
 import { type RouteState, type View, viewHref } from "../routing";
 import { personTagOptions, projectTagOptions, ruleTagOptions } from "../tags";
+import type { ProjectTodo } from "../plan-status";
 
 export const statusIcon = {
   pass: Check,
@@ -243,6 +244,43 @@ export function RuleMapStrip({ systemMap, compact = false }: { systemMap: RuleSy
           </div>
         </article>
       ))}
+    </div>
+  );
+}
+
+/**
+ * 「待处理事项」单元格。项目维护页的项目表和排期页的项目矩阵共用同一个，
+ * 保证两处对同一个项目给出完全一致的结论和落点。
+ */
+export function ProjectTodoCell({
+  todo,
+  onNavigate
+}: {
+  todo: ProjectTodo;
+  onNavigate: (view: View, params?: RouteState) => void;
+}) {
+  const toneClass =
+    todo.tone === "block" ? "danger-chip" : todo.tone === "warn" ? "warning-chip" : todo.tone === "good" ? "success-chip" : "";
+
+  return (
+    <div className="project-todo-cell">
+      <span className={`chip ${toneClass}`}>{todo.label}</span>
+      <span className="muted project-todo-detail">{todo.detail}</span>
+      {todo.owner ? <span className="muted project-todo-owner">确认人：{todo.owner}</span> : null}
+      {todo.actions.length ? (
+        <div className="chips">
+          {todo.actions.map((action) => (
+            <button
+              className="chip chip-button"
+              key={action.text}
+              onClick={() => onNavigate(action.target.view, action.target.params)}
+              type="button"
+            >
+              {action.text}
+            </button>
+          ))}
+        </div>
+      ) : null}
     </div>
   );
 }

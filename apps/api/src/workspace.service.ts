@@ -1453,7 +1453,9 @@ export class WorkspaceService {
     if (body.checkType !== "onsite" && body.checkType !== "offsite") {
       throw new BadRequestException("检查形式仅支持现场或非现场");
     }
-    const next = adjustProjectTaskCount(run, project, body.checkType, body.count, body.reason || "人工调整检查次数");
+    // 第六个参数是操作人。此前漏传，导致「改检查次数」这一项的审计留痕里
+    // 操作人永远是默认值 dev-user——而其余四项人工调整都记录了真实操作人。
+    const next = adjustProjectTaskCount(run, project, body.checkType, body.count, body.reason || "人工调整检查次数", this.operator);
     this.replaceRun(next);
     this.persistState();
     return next;

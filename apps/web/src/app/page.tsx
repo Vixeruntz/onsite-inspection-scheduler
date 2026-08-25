@@ -740,6 +740,7 @@ export default function Home() {
         ) : null}
         {view === "projectInput" ? (
           <ProjectInputView
+            onNavigate={navigateTo}
             planning={planning}
             projects={data.projects}
             people={data.people}
@@ -778,6 +779,7 @@ export default function Home() {
         ) : null}
         {view === "schedule" ? (
           <ScheduleView
+            issueBoard={data.issueBoard}
             run={displayRun}
             assetRun={assetRun}
             projects={data.projects}

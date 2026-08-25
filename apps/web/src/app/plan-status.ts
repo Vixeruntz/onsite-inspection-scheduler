@@ -9,6 +9,7 @@ import type {
   Task
 } from "@inspection/domain";
 import { isManualTask, taskMissingItems, taskStatusLabel } from "./labels";
+import type { ProjectSchedulingReadiness } from "./readiness";
 import type { RouteState, View } from "./routing";
 
 /**
@@ -167,3 +168,94 @@ export const releaseTodoFromIssue = (issue: PublishIssue): ReleaseTodo => {
 
 export const buildReleaseTodos = (issueBoard: IssueBoard): ReleaseTodo[] =>
   issueBoard.issues.map(releaseTodoFromIssue);
+
+/**
+ * 「这一行要不要我管、管什么」——项目列表与排期矩阵共用的待办结论。
+ *
+ * 待办的真相只有一份：IssueBoard。它已经记好了每条待办属于哪个项目、缺哪个字段、
+ * 由谁确认、以及用业务语言写的处理说明；issueTarget 又把每类待办映射到落点。
+ * 这里只做归并与措辞，不重新判断什么是待办。
+ *
+ * 一条边界：**有待办看 IssueBoard，没有待办看 readiness**。因为「本年免检」不是
+ * 待办，却是业务必须看到的状态——列表要回答的是「要不要我管」，免检是「不用管」
+ * 的一种，不能显示成「已就绪」。
+ *
+ * 两个列表共用同一个函数，不各写一遍：这个仓库被「同一逻辑两份实现」坑过两次
+ * （两份路由表让 task-count 在生产 404；R5 判定散在三处导致口径漂移）。
+ */
+export type ProjectTodoTone = "block" | "warn" | "good" | "muted";
+
+export type ProjectTodo = {
+  tone: ProjectTodoTone;
+  /** 一眼能读的结论，如「待人工确认 2 项」「本年免检」 */
+  label: string;
+  /** 一句话说清要做什么，取自 IssueBoard 的业务语言说明 */
+  detail: string;
+  /** 该由谁拍板；制度未量化的口径才有，其余为 null */
+  owner: string | null;
+  actions: Array<{ text: string; target: { view: View; params: RouteState } }>;
+};
+
+/** 待办按项目建索引。口径类待办是跨项目聚合的，必须按 projectIds 展开，不能只看 projectId。 */
+export const issuesByProject = (issueBoard: IssueBoard) => {
+  const byProject = new Map<string, PublishIssue[]>();
+  for (const issue of issueBoard.issues) {
+    const ids = issue.projectIds.length ? issue.projectIds : issue.projectId ? [issue.projectId] : [];
+    for (const projectId of ids) {
+      byProject.set(projectId, [...(byProject.get(projectId) ?? []), issue]);
+    }
+  }
+  return byProject;
+};
+
+/** 界面上只用业务说法，不出现 manual_confirm / rule_gap 这类内部标识。 */
+const todoKindLabel: Record<PublishIssue["kind"], string> = {
+  manual_confirm: "待人工确认",
+  project_data_gap: "待补客户数据",
+  rule_gap: "待补检查口径",
+  time_conflict: "时间冲突",
+  hint: "提示"
+};
+
+/** 越靠前越需要先处理，决定整行显示哪一类。 */
+const todoKindOrder: PublishIssue["kind"][] = ["project_data_gap", "rule_gap", "time_conflict", "manual_confirm", "hint"];
+
+const toneOfKind = (kind: PublishIssue["kind"]): ProjectTodoTone =>
+  kind === "hint" ? "muted" : kind === "manual_confirm" ? "warn" : "block";
+
+export const projectTodoSummary = (
+  issues: PublishIssue[],
+  readiness: Pick<ProjectSchedulingReadiness, "status" | "statusLabel" | "frequencyBasis">
+): ProjectTodo => {
+  if (!issues.length) {
+    return readiness.status === "excluded"
+      ? { tone: "muted", label: "本年免检", detail: readiness.frequencyBasis, owner: null, actions: [] }
+      : { tone: "good", label: "已就绪", detail: "无需处理，可纳入正式排期。", owner: null, actions: [] };
+  }
+
+  const counts = new Map<PublishIssue["kind"], number>();
+  for (const issue of issues) counts.set(issue.kind, (counts.get(issue.kind) ?? 0) + 1);
+  const primaryKind = todoKindOrder.find((kind) => counts.has(kind)) ?? issues[0]!.kind;
+  const primary = issues.find((issue) => issue.kind === primaryKind)!;
+  const count = counts.get(primaryKind) ?? 1;
+
+  // 同类多条时标出条数；还有其他类别时一并提示，避免处理完一类以为就完了。
+  const others = [...counts.keys()].filter((kind) => kind !== primaryKind);
+  const label = count > 1 ? `${todoKindLabel[primaryKind]} ${count} 项` : todoKindLabel[primaryKind];
+  const detail = others.length
+    ? `${primary.requiredAction}另有${others.map((kind) => todoKindLabel[kind]).join("、")}。`
+    : primary.requiredAction;
+
+  return {
+    tone: toneOfKind(primaryKind),
+    label,
+    detail,
+    owner: primary.confirmOwner ? `${primary.confirmOwner.roleLabel}${primary.confirmOwner.personName ? ` · ${primary.confirmOwner.personName}` : ""}` : null,
+    actions: [...counts.keys()]
+      .sort((a, b) => todoKindOrder.indexOf(a) - todoKindOrder.indexOf(b))
+      .map((kind) => ({
+        text: `去处理${todoKindLabel[kind]}`,
+        target: issueTarget(issues.find((issue) => issue.kind === kind)!)
+      }))
+  };
+};

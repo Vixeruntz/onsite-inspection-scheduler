@@ -396,3 +396,19 @@ describe("Workspace snapshot admin token", () => {
     await expect(controller.handleGet({ url: "/nope/nope" }, undefined, undefined)).rejects.toThrow("接口不存在");
   });
 });
+
+describe("人工调整的审计留痕", () => {
+  it("改检查次数要记录真实操作人，而不是默认值", () => {
+    const service = new WorkspaceService();
+    service.setOperator("张三");
+    const run = service.summary().publishCandidateRun ?? service.summary().currentRun;
+    const project = service.summary().projects[0]!;
+    const next = service.adjustProjectTaskCount(run.id, project.id, {
+      checkType: "onsite",
+      count: 2,
+      reason: "留痕测试"
+    });
+    const log = next.decisionLogs.filter((entry) => entry.override && entry.projectId === project.id).at(-1);
+    expect(log?.override?.operator).toBe("张三");
+  });
+});

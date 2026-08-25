@@ -13,12 +13,13 @@ import { AlertTriangle, Check, FileDiff, FileSpreadsheet, ListFilter, Search, Sh
 import { useEffect, useMemo, useRef, useState } from "react";
 import { projectStatus, statusLabel } from "../../lib/demo";
 import { businessFieldLabel, projectChangeStatusLabel, projectChangeTypeLabel } from "../labels";
+import { issuesByProject, projectTodoSummary } from "../plan-status";
 import { EnergyBulkValue, EnergyFieldKey, EnergyMissingFilter, ProjectFieldRequirement, ProjectFieldSection, ProjectPostSaveNextAction, ProjectSaveState, ProjectSchedulingReadiness, applyEnergyPreviewUpdates, coreProjectFieldSections, emptyEnergyBulkValues, energyBooleanLabel, energyFieldKeys, energyFieldLabels, energyFieldMissing, energyFilterLabels, getProjectFieldRequirements, isEnergyR5ScopeProject, projectFrequencyBasis, projectIsExempted, projectPendingItems, projectSavePayload, projectSchedulingReadiness, requirement, validateProjectDraft } from "../readiness";
-import { type ProjectReadinessFilter, type RouteState, viewHref } from "../routing";
+import { type ProjectReadinessFilter, type RouteState, type View, viewHref } from "../routing";
 import { readableApiError } from "../rule-drafts";
 import { offsiteChannelOptions, parseNumberList, projectResponsibilityOptions } from "../schedule-model";
 import { tagNamesByCategory } from "../tags";
-import { GateBadge, IssueList, MetricAction, TagSelector, scrollToSectionElement } from "../ui/primitives";
+import { GateBadge, IssueList, MetricAction, ProjectTodoCell, TagSelector, scrollToSectionElement } from "../ui/primitives";
 import { WorkspaceRequest } from "../workspace-client";
 
 export function ProjectHandlingDrawer({
@@ -282,6 +283,9 @@ export const customerFinancingNote = (customerIndex: ReturnType<typeof buildCust
   );
 };
 
+/** 汇总带的筛选口径：待办类型，外加「本年免检」「已就绪」两种无待办状态。 */
+type TodoFilter = PublishIssue["kind"] | "all" | "excluded" | "ready";
+
 export function ProjectInputView({
   planning,
   projects,
@@ -291,6 +295,7 @@ export function ProjectInputView({
   tagCoverage,
   issueBoard,
   routeState,
+  onNavigate,
   request
 }: {
   planning: PlanningYearWorkspace;
@@ -301,6 +306,7 @@ export function ProjectInputView({
   tagCoverage: TagCoverageSummary;
   issueBoard: IssueBoard;
   routeState: RouteState;
+  onNavigate: (view: View, params?: RouteState) => void;
   request: WorkspaceRequest;
 }) {
   const issues = planning.projectChangeSet.issues;
@@ -310,25 +316,44 @@ export function ProjectInputView({
   const inScopeProjects = projects.filter((project) => !projectIsExempted(project));
   const exemptedProjects = projects.filter(projectIsExempted);
   const currentRuleIssues = issueBoard.issues.filter((issue) => issue.kind === "rule_gap");
-  const ruleImpactsByProject = new Map<string, PublishIssue[]>();
-  for (const issue of currentRuleIssues) {
-    for (const projectId of issue.projectIds) {
-      ruleImpactsByProject.set(projectId, [...(ruleImpactsByProject.get(projectId) ?? []), issue]);
-    }
-  }
-  const ruleImpactProjectCount = ruleImpactsByProject.size;
+  // 全部类型的待办按项目建索引（口径类是跨项目聚合的，issuesByProject 会按 projectIds 展开）。
+  // 「待处理事项」列和上方的规则影响面板共用这一份，不再各建各的。
+  const todoIssuesByProject = issuesByProject(issueBoard);
+  const ruleImpactsByProject = new Map<string, PublishIssue[]>(
+    [...todoIssuesByProject].map(([projectId, list]) => [projectId, list.filter((issue) => issue.kind === "rule_gap")])
+  );
+  const ruleImpactProjectCount = [...ruleImpactsByProject.values()].filter((list) => list.length).length;
+  const todoByProject = new Map(
+    projects.map((project) => [
+      project.id,
+      projectTodoSummary(
+        todoIssuesByProject.get(project.id) ?? [],
+        readinessByProject.get(project.id) ?? projectSchedulingReadiness(project)
+      )
+    ])
+  );
   const missingResponsibilityProjects = projects.filter((project) => !project.primaryResponsibleDept);
   const warningPlanProjects = projects.filter((project) => project.isWarning && !project.warningPlan);
-  const stats = [
-    ["检查对象", projects.length, ""],
-    ["纳入计划", inScopeProjects.length, "good"],
-    ["免检", exemptedProjects.length, ""],
-    ["规则影响", ruleImpactProjectCount, ruleImpactProjectCount ? "warn" : "good"],
-    ["待补项目字段", tagCoverage.missingFields.filter((issue) => issue.scope === "project").length, tagCoverage.missingFields.some((issue) => issue.scope === "project" && issue.severity === "block") ? "bad" : "good"],
-    ["主责待维护", missingResponsibilityProjects.length, missingResponsibilityProjects.length ? "warn" : "good"]
+  // 汇总带按「待处理事项」组织，和表格最后一列同源，点击即筛选下方表格。
+  // 原先这里是六个各不相干的口径（规则影响、待补项目字段、主责待维护…），
+  // 看完仍然不知道「我现在该做什么」。
+  const todoCount = (kind: PublishIssue["kind"]) =>
+    projects.filter((project) => (todoIssuesByProject.get(project.id) ?? []).some((issue) => issue.kind === kind)).length;
+  const readyCount = projects.filter((project) => {
+    const todo = todoByProject.get(project.id);
+    return todo?.label === "已就绪";
+  }).length;
+  const stats: ReadonlyArray<readonly [string, number, string, TodoFilter]> = [
+    ["检查对象", projects.length, "", "all"],
+    ["待人工确认", todoCount("manual_confirm"), todoCount("manual_confirm") ? "warn" : "good", "manual_confirm"],
+    ["待补客户数据", todoCount("project_data_gap"), todoCount("project_data_gap") ? "bad" : "good", "project_data_gap"],
+    ["待补检查口径", todoCount("rule_gap"), todoCount("rule_gap") ? "bad" : "good", "rule_gap"],
+    ["本年免检", exemptedProjects.length, "", "excluded"],
+    ["已就绪", readyCount, "good", "ready"]
   ] as const;
   const [query, setQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState<ProjectReadinessFilter>("all");
+  const [todoFilter, setTodoFilter] = useState<TodoFilter>("all");
   const [draft, setDraft] = useState<Project | null>(null);
   const [isProjectDrawerOpen, setIsProjectDrawerOpen] = useState(false);
   const [selectedProjectIds, setSelectedProjectIds] = useState<string[]>([]);
@@ -357,7 +382,13 @@ export function ProjectInputView({
   const missingFieldProjects = projects.filter((project) => readinessByProject.get(project.id)?.status === "missing_fields");
   const rows = projects
     .filter((project) => (query ? `${project.id}${project.name}${project.groupName ?? ""}${project.customerType}${project.dept}`.includes(query) : true))
-    .filter((project) => (statusFilter === "all" ? true : readinessByProject.get(project.id)?.status === statusFilter));
+    .filter((project) => (statusFilter === "all" ? true : readinessByProject.get(project.id)?.status === statusFilter))
+    .filter((project) => {
+      if (todoFilter === "all") return true;
+      if (todoFilter === "excluded") return readinessByProject.get(project.id)?.status === "excluded";
+      if (todoFilter === "ready") return todoByProject.get(project.id)?.label === "已就绪";
+      return (todoIssuesByProject.get(project.id) ?? []).some((issue) => issue.kind === todoFilter);
+    });
   const selectedProjectIdSet = new Set(selectedProjectIds);
   const selectedProjects = projects.filter((project) => selectedProjectIdSet.has(project.id));
   const visibleProjectIds = rows.map((project) => project.id);
@@ -1005,13 +1036,14 @@ export function ProjectInputView({
                     type="checkbox"
                   />
                 </th>
-                <th>项目</th>
-                <th>排期状态</th>
-                <th>项目字段</th>
-                <th>规则影响</th>
-                <th>检查频次依据</th>
-                <th>责任人</th>
-                <th>待补内容</th>
+                <th>客户名称</th>
+                <th>融资项目名称</th>
+                <th>客户类型</th>
+                <th>行业</th>
+                <th>剩余风险敞口</th>
+                <th>规则判断</th>
+                <th>维护人</th>
+                <th>待处理事项</th>
                 <th>操作</th>
               </tr>
             </thead>
@@ -1033,38 +1065,31 @@ export function ProjectInputView({
                       />
                     </td>
                     <td>
-                      <div className="project-name">{project.name || "未命名项目"}</div>
-                      <div className="muted">{project.groupName ?? `项目编号 ${project.id}`} · {project.dept || "业务部门待补"}</div>
+                      <div className="project-name">{project.customerName || project.name || "未命名客户"}</div>
+                      <div className="muted">{project.groupName ?? `项目编号 ${project.id}`}</div>
                     </td>
                     <td>
-                      <span className={`chip ${statusClass}`}>{readiness.statusLabel}</span>
+                      <div className="project-name">{project.projectName || project.name || "未命名项目"}</div>
+                      <div className="muted">{project.dept || "业务部门待补"}</div>
+                    </td>
+                    <td>{labelMaps.customerType[project.customerType]}</td>
+                    <td>
+                      <div className="project-name">{labelMaps.industry[project.industry]}</div>
+                      <div className="muted">{labelMaps.bizType[project.bizType]}</div>
                     </td>
                     <td>
-                      <div className="project-name">{readiness.completenessLabel}</div>
-                      <div className="muted">{labelMaps.customerType[project.customerType]} · {labelMaps.bizType[project.bizType]}</div>
+                      <div className="project-name">{(project.exposureBalance / 100_000_000).toFixed(2)} 亿</div>
+                      <div className="muted">{labelMaps.riskGrade[project.riskGrade]}</div>
                     </td>
-                    <td>
-                      <div className="chips">
-                        {ruleImpacts.length ? ruleImpacts.map((issue) => (
-                          <a className="chip chip-link warning-chip" href={viewHref("rulesInput", { rule: issue.technicalRuleId ?? undefined, project: project.id, panel: "draft" })} key={issue.id}>
-                            命中 {issue.technicalRuleId} · 待规则确认
-                          </a>
-                        )) : (
-                          <span className="muted">无当前规则待办</span>
-                        )}
-                      </div>
-                    </td>
-                    <td>
-                      <div className="project-name">{readiness.frequencyBasis}</div>
-                      <div className="muted">{labelMaps.riskGrade[project.riskGrade]} · {(project.exposureBalance / 100_000_000).toFixed(2)} 亿</div>
-                    </td>
+                    <td>{readiness.frequencyBasis}</td>
                     <td>
                       <div className="project-name">{project.primaryResponsibleDept ? labelMaps.primaryResponsibleDept[project.primaryResponsibleDept] : "待维护"}</div>
                       <div className="muted">现场 {project.onsiteMaintainerName ?? "待维护"} / 非现场 {project.offsiteMaintainerName ?? "待维护"}</div>
                     </td>
                     <td>
+                      <ProjectTodoCell todo={todoByProject.get(project.id) ?? projectTodoSummary([], readiness)} onNavigate={onNavigate} />
                       <div className="chips">
-                        {readiness.fieldRequirements.length ? readiness.fieldRequirements.slice(0, 4).map((item) => (
+                        {readiness.fieldRequirements.slice(0, 4).map((item) => (
                           <button
                             className="chip chip-button danger-chip"
                             key={item.key}
@@ -1074,9 +1099,7 @@ export function ProjectInputView({
                           >
                             {item.label}
                           </button>
-                        )) : (
-                          <span className="muted">-</span>
-                        )}
+                        ))}
                       </div>
                     </td>
                     <td>
@@ -1332,11 +1355,17 @@ export function ProjectInputView({
   return (
     <div className="stack">
       <div className="audit-grid compact-grid">
-        {stats.map(([label, value, tone]) => (
-          <div className={`metric ${tone}`} key={label}>
-            <div className="metric-label">{label}</div>
-            <div className="metric-value">{value}</div>
-          </div>
+        {stats.map(([label, value, tone, filter]) => (
+          <MetricAction
+            active={todoFilter === filter}
+            className="metric"
+            key={label}
+            label={label}
+            onClick={() => setTodoFilter(filter)}
+            title={filter === "all" ? "显示全部项目" : `只看${label}的项目`}
+            tone={tone as "" | "good" | "bad" | "warn"}
+            value={value}
+          />
         ))}
       </div>
       <section className="panel">
