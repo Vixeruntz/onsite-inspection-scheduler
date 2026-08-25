@@ -33,14 +33,15 @@ npm run dev:api
 两条支持的生产形态：
 
 - **`docker-compose` 单容器 + 卷**（见下方 Docker 一节），用 `WORKSPACE_STATE_PATH`。
-- **Cloudflare Containers + R2**（见「Cloudflare 部署说明」），单实例由平台保证。
+- **Cloudflare Containers**（见「Cloudflare 部署说明」），快照存在 Durable Object
+  存储里，单实例由平台保证。需要 Workers 付费套餐。
 
 **Cloudflare Workers（OpenNext）不可用**，且失败方式很隐蔽：那里的 `node:fs` 是虚拟的，
 写入不报错也不落盘，接口全 200、守卫认为已配置、重启后数据全没。相关配置已从仓库移除。
 
 改用 PostgreSQL 的触发条件：出现第二个并发使用者、需要多副本、
 快照超过 50 MB、落盘阻塞超过 100 ms，或审计要求数据库级 append-only 保证。
-（Cloudflare 形态下每次写操作都要整份上传 R2，这个成本本身就是接库的理由之一。）
+（Cloudflare 形态下每次写操作都要把整份快照搬进 DO 存储，这个成本本身就是接库的理由之一。）
 `prisma/schema.prisma` 已备好，届时按其迁移即可。
 
 ## 工程结构
@@ -90,41 +91,49 @@ npm run cf:logs     # 实时日志
 返回 200、启动守卫认为持久化已配置、`admin/workspace-state` 还会报告一个路径——
 然后重启后数据全没。判断一个部署形态可用与否不能只看构建通过和首页能开。
 
-### 快照必须放 R2
+### 数据放在 Durable Object 存储里
 
-Containers 的磁盘也是临时的（官方文档：`Disk persistence: None`），**休眠、发布新版本、
-容器重启，三者任一发生即重置**。因此容器本地的 `WORKSPACE_STATE_PATH` 只当缓存，
-真相在 R2：
+Containers 的磁盘是临时的（官方文档：`Disk persistence: None`），**休眠、发布新版本、
+容器重启，三者任一发生即重置**。所以持久化由**宿主**负责，不在容器里：
 
-- 容器启动时从 R2 拉回快照（`hydrateFromRemote`），拉齐之前不响应请求
-- 每次写操作在**请求边界**把快照推回 R2（`flushToRemote`），推送失败则这次请求失败
+`InspectionSchedulerContainer` 本身就是一个 Durable Object，快照存在它的 SQLite
+存储上（每对象 10 GB、强一致）。宿主在两个时机自己动手，复用应用已有的
+`admin/workspace-snapshot` 接口，容器侧代码不参与：
 
-宁可让修改报错，也不要在数据其实没保住的情况下显示「已保存」。实现见
-`apps/api/src/snapshot-store.ts`，R2 侧同样保留最近 3 代备份。
+- 容器启动后：把存储里的快照灌回容器；灌完之前不放行其他请求，否则并发的首批
+  请求会读到空工作区
+- 写操作成功后：把容器里的最新状态取出来存进 DO 存储
 
-必须配置的四个变量（缺任一个视为未配置，生产下会拒绝启动）：
+快照按 512KB 分片，保留三代，主代损坏时依次退到更早的代——语义与文件持久化的
+`.1/.2/.3` 一致。恢复或落盘失败都会让请求失败，不会静默降级。
 
-```bash
-npx wrangler secret put R2_ACCESS_KEY_ID
-npx wrangler secret put R2_SECRET_ACCESS_KEY
-npx wrangler secret put R2_ACCOUNT_ID
-npx wrangler secret put R2_BUCKET
-```
+**已实测**：写入一个项目 → 重新部署（容器换代）→ 数据仍在。
 
-可选：`R2_SNAPSHOT_KEY`（默认 `workspace-state.json`）、`R2_RETRIES`（默认 2 次；
-aws4fetch 默认重试 10 次并指数退避，放在请求边界会让界面长时间卡住）。
+为什么不用 R2：需要账号先开通 R2 并在控制台签发一对长期有效的 S3 密钥；DO 存储
+不需要开通任何附加服务，也没有长期密钥要管。R2 后端的代码与测试仍保留在
+`apps/api/src/snapshot-store.ts`，供已开通 R2 或使用其他 S3 兼容存储的部署选用
+（配齐四个 `R2_*` 变量即启用）。KV 排除了：最终一致（60 秒传播），对系统记录不合格。
 
-连同鉴权，生产至少要下发这几项：
+### 部署需要 Workers 付费套餐
+
+Cloudflare Containers 需要 Workers Paid。免费版部署时会在推送镜像这一步报
+`Unauthorized: You do not have access to Cloudflare Containers`。
+
+### 必须下发的机密
 
 ```bash
 npx wrangler secret put WORKSPACE_ACCESS_TOKEN
 npx wrangler secret put WORKSPACE_UI_PASSWORD
 npx wrangler secret put WORKSPACE_ADMIN_TOKEN
+npx wrangler secret put WORKSPACE_SESSION_SECRET   # 可选
 ```
 
 机密只能走 `wrangler secret put`，不要写进 `wrangler.jsonc`——那个文件进版本库。
 容器是独立进程，不会自动继承 Worker 的 env，转发白名单在 `worker/index.ts` 的
 `FORWARDED_ENV`；新增变量要同时加进那个列表。
+
+容器内会被注入 `ALLOW_EPHEMERAL_WORKSPACE=true`：它自己的磁盘确实是临时的，
+持久化由宿主负责，如实声明比让启动守卫误判要好。
 
 ### 单副本约束由平台保证
 
