@@ -319,10 +319,7 @@ export function ProjectInputView({
   // 全部类型的待办按项目建索引（口径类是跨项目聚合的，issuesByProject 会按 projectIds 展开）。
   // 「待处理事项」列和上方的规则影响面板共用这一份，不再各建各的。
   const todoIssuesByProject = issuesByProject(issueBoard);
-  const ruleImpactsByProject = new Map<string, PublishIssue[]>(
-    [...todoIssuesByProject].map(([projectId, list]) => [projectId, list.filter((issue) => issue.kind === "rule_gap")])
-  );
-  const ruleImpactProjectCount = [...ruleImpactsByProject.values()].filter((list) => list.length).length;
+  const readinessByProject = new Map(projects.map((project) => [project.id, projectSchedulingReadiness(project)]));
   const todoByProject = new Map(
     projects.map((project) => [
       project.id,
@@ -332,6 +329,10 @@ export function ProjectInputView({
       )
     ])
   );
+  const ruleImpactsByProject = new Map<string, PublishIssue[]>(
+    [...todoIssuesByProject].map(([projectId, list]) => [projectId, list.filter((issue) => issue.kind === "rule_gap")])
+  );
+  const ruleImpactProjectCount = [...ruleImpactsByProject.values()].filter((list) => list.length).length;
   const missingResponsibilityProjects = projects.filter((project) => !project.primaryResponsibleDept);
   const warningPlanProjects = projects.filter((project) => project.isWarning && !project.warningPlan);
   // 汇总带按「待处理事项」组织，和表格最后一列同源，点击即筛选下方表格。
@@ -377,8 +378,6 @@ export function ProjectInputView({
   const energyWorkbenchRef = useRef<HTMLElement | null>(null);
   const fieldRefs = useRef<Record<string, HTMLElement | null>>({});
   const suppressedProjectRouteRef = useRef<string | null>(null);
-  const readinessByProject = new Map(projects.map((project) => [project.id, projectSchedulingReadiness(project)]));
-  const schedulingReadyProjects = projects.filter((project) => readinessByProject.get(project.id)?.status === "ready");
   const missingFieldProjects = projects.filter((project) => readinessByProject.get(project.id)?.status === "missing_fields");
   const rows = projects
     .filter((project) => (query ? `${project.id}${project.name}${project.groupName ?? ""}${project.customerType}${project.dept}`.includes(query) : true))
@@ -667,30 +666,6 @@ export function ProjectInputView({
     { value: "missing_fields", label: "字段待补" },
     { value: "excluded", label: "免检" }
   ];
-  const overviewStats: Array<{
-    label: string;
-    value: number;
-    tone: "" | "good" | "bad" | "warn";
-    filter: ProjectReadinessFilter;
-    helperText: string;
-  }> = [
-    { label: "项目总数", value: projects.length, tone: "", filter: "all", helperText: "查看全部年度项目" },
-    { label: "可排期", value: schedulingReadyProjects.length, tone: "good", filter: "ready", helperText: "筛选项目字段完整且可排期的项目" },
-    {
-      label: "免检",
-      value: projects.filter((project) => readinessByProject.get(project.id)?.status === "excluded").length,
-      tone: "",
-      filter: "excluded",
-      helperText: "筛选不进入排期的项目"
-    },
-    {
-      label: "字段待补",
-      value: missingFieldProjects.length,
-      tone: missingFieldProjects.length ? "bad" : "good",
-      filter: "missing_fields",
-      helperText: "筛选需要补充必要字段的项目"
-    }
-  ];
   const draftReadiness = draft ? projectSchedulingReadiness(draft) : null;
   const draftRuleImpacts = draft ? ruleImpactsByProject.get(draft.id) ?? [] : [];
   const activeRequirement = draftReadiness?.fieldRequirements.find((item) => item.key === activeRequirementKey) ?? draftReadiness?.fieldRequirements[0] ?? null;
@@ -705,12 +680,12 @@ export function ProjectInputView({
     setStatusFilter("missing_fields");
     openProjectEditor(project);
   };
-  const handleOverviewCardClick = (filter: ProjectReadinessFilter) => {
+  const handleTodoCardClick = (filter: TodoFilter) => {
     setQuery("");
-    setStatusFilter(filter);
-    if (typeof window !== "undefined") {
-      window.history.pushState(null, "", viewHref("projectInput", { projectStatus: filter, section: "projectTable" }));
-    }
+    setTodoFilter(filter);
+    // 两个筛选口径同时生效会得到一张空表，而界面上看不出是哪一个筛掉的。
+    // 点汇总带就以待办口径为准，把状态口径复位。
+    setStatusFilter("all");
     scrollToSectionElement(tableSectionRef.current);
   };
   const closeProjectDrawer = () => {
@@ -769,18 +744,14 @@ export function ProjectInputView({
         </div>
         <div className="project-overview-body">
           <div className="audit-grid compact-grid">
-            {overviewStats.map(({ label, value, tone, filter, helperText }) => (
+            {stats.map(([label, value, tone, filter]) => (
               <MetricAction
-                active={statusFilter === filter}
-                href={viewHref("projectInput", { projectStatus: filter, section: "projectTable" })}
+                active={todoFilter === filter}
                 key={label}
                 label={label}
-                onClick={(event) => {
-                  event.preventDefault();
-                  handleOverviewCardClick(filter);
-                }}
-                tone={tone}
-                title={helperText}
+                onClick={() => handleTodoCardClick(filter)}
+                title={filter === "all" ? "显示全部检查对象" : `只看${label}的项目`}
+                tone={tone as "" | "good" | "bad" | "warn"}
                 value={value}
               />
             ))}

@@ -477,6 +477,32 @@ const run = async () => {
       detail: `${taskCountResponse.status} ${countableProjectId} onsite ${onsiteBefore}->${onsiteAfter}`
     });
 
+    // 批量确认走的是同一个 Next 宿主。这条路由排在 tasks/:taskId/disposition 之后，
+    // 一旦被那条参数路由抢走就会把 "bulk-disposition" 当成 taskId，报「任务不存在」。
+    // 同时验证逐条留痕：审计里的人工调整数要按条数增加，而不是只加一次。
+    const bulkWorkspace = (await (await fetchWithRetry(`${webBackend}/workspace`)).json()) as typeof workspace;
+    const bulkRun = bulkWorkspace.currentRun;
+    const bulkTaskIds = bulkRun.tasks.filter((task) => task.status === "manual_needed").slice(0, 2).map((task) => task.id);
+    assert(bulkTaskIds.length === 2, "manual tasks missing for bulk-disposition verification");
+    const bulkResponse = await fetchWithRetry(`${webBackend}/runs/${bulkRun.id}/tasks/bulk-disposition`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ taskIds: bulkTaskIds, value: "skip", reason: "运行验证：批量确认本年不安排" })
+    });
+    const bulkRunAfter = (await bulkResponse.json()) as typeof workspace.currentRun;
+    const bulkExempted = Array.isArray(bulkRunAfter.tasks)
+      ? bulkTaskIds.filter((id) => bulkRunAfter.tasks.find((task) => task.id === id)?.status === "exempted").length
+      : -1;
+    checks.push({
+      name: "web-backend-bulk-disposition",
+      ok:
+        bulkResponse.status === 200 &&
+        bulkExempted === bulkTaskIds.length &&
+        bulkRunAfter.audit.manualOverrides === bulkRun.audit.manualOverrides + bulkTaskIds.length &&
+        bulkRunAfter.audit.pendingManual === bulkRun.audit.pendingManual - bulkTaskIds.length,
+      detail: `${bulkResponse.status} 批量 ${bulkTaskIds.length} 项, 已置为不安排 ${bulkExempted}, 待人工 ${bulkRun.audit.pendingManual}->${bulkRunAfter.audit.pendingManual}, 留痕 ${bulkRun.audit.manualOverrides}->${bulkRunAfter.audit.manualOverrides}`
+    });
+
     const ruleGapProjectId =
       workspace.currentRun.decisionLogs.find((log) => log.step === "frequency" && log.result === "block" && log.ruleHit === gapRuleId)?.projectId ??
       workspace.currentRun.decisionLogs.find((log) => log.step === "frequency" && log.result === "block" && log.ruleHit?.startsWith("P"))?.projectId;

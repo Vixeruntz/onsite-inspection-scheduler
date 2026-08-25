@@ -1,0 +1,72 @@
+import { createFiftyProjectWorkspace, createIssueBoard, createTagCoverageSummary } from "@inspection/scheduler";
+import { renderToString } from "react-dom/server";
+import { describe, expect, it } from "vitest";
+import { ProjectInputView } from "./project-input-view";
+import { ScheduleView } from "./schedule-view";
+import { TasksView } from "./capacity-views";
+
+/**
+ * 各主视图能不能渲染出来。
+ *
+ * 加这组测试是因为踩过一次：项目维护页里一个 const 在 .map() 回调里引用了后面才
+ * 定义的另一个 const，TypeScript 静态分析看不出回调里的时序，于是 typecheck、
+ * 单测、build、对账、verify:runtime 全部通过，页面却整页白屏。
+ *
+ * verify:runtime 的 web-home 只验服务端返回的 HTML，拦不住这类在组件执行时才炸的
+ * 问题。这里直接把组件渲染一遍——同一个错误会立刻抛出来。
+ *
+ * 断言刻意很浅：只要求「渲染不抛错、且渲染出了内容」。视觉与交互仍然要人看，
+ * 这组测试守的是「整页崩掉」这一条底线。
+ */
+
+const workspace = createFiftyProjectWorkspace();
+const run = workspace.currentRun;
+// 这个夹具只给基础数据，看板与标签覆盖要现算——视图需要它们才能渲染。
+const issueBoard = createIssueBoard({ run, projects: workspace.projects, ruleDrafts: [] });
+const tagCoverage = createTagCoverageSummary({ projects: workspace.projects, people: workspace.people, run, tagLibrary: workspace.tagLibrary });
+const noop = () => undefined;
+const request = (async () => undefined) as never;
+
+describe("主视图渲染冒烟", () => {
+  it("项目维护页", () => {
+    const html = renderToString(
+      <ProjectInputView
+        planning={workspace.planningYear}
+        projects={workspace.projects}
+        people={workspace.people}
+        officialRuns={[]}
+        tagLibrary={workspace.tagLibrary}
+        tagCoverage={tagCoverage}
+        issueBoard={issueBoard}
+        routeState={{}}
+        onNavigate={noop}
+        request={request}
+      />
+    );
+    expect(html).toContain("待处理事项");
+  });
+
+  it("排期方案页", () => {
+    const html = renderToString(
+      <ScheduleView
+        run={run}
+        assetRun={workspace.asset7Run}
+        projects={workspace.projects}
+        people={workspace.people}
+        tagLibrary={workspace.tagLibrary}
+        issueBoard={issueBoard}
+        selectedId={workspace.projects[0]!.id}
+        routeState={{}}
+        onSelect={noop}
+        onNavigate={noop}
+        request={request}
+      />
+    );
+    expect(html).toContain("待处理事项");
+  });
+
+  it("执行追踪页", () => {
+    const html = renderToString(<TasksView run={run} onNavigate={noop} />);
+    expect(html).toContain("任务执行");
+  });
+});
