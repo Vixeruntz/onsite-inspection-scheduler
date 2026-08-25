@@ -6741,3 +6741,65 @@ tr.selected-row td {
   gap: 8px;
   margin-bottom: 12px;
 }
+
+/* 执行追踪：未确认的任务整行可点，跳到排期方案处理 */
+.tasks-pending-banner {
+  width: 100%;
+  text-align: left;
+  cursor: pointer;
+  margin-bottom: 12px;
+}
+
+.row-actionable {
+  cursor: pointer;
+}
+
+.row-actionable:hover {
+  background: var(--surface-hover, rgba(148, 163, 184, 0.12));
+}
+
+/* 待人工队列的批量确认 */
+.manual-bulk-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  margin-bottom: 8px;
+  border-radius: var(--radius);
+  background: var(--amber-soft);
+}
+
+.manual-task {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.manual-task-pick {
+  padding-top: 10px;
+}
+
+.manual-task-body {
+  flex: 1;
+  text-align: left;
+  background: none;
+  border: none;
+  cursor: pointer;
+  padding: 0;
+  color: inherit;
+  font: inherit;
+}
+
+.bulk-task-names {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 10px 0;
+}
+
+.bulk-reason {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-bottom: 12px;
+}

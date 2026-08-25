@@ -1445,6 +1445,38 @@ export class WorkspaceService {
     return next;
   }
 
+  /**
+   * 批量处理待人工确认的任务。
+   *
+   * 真实数据有 74 条待人工，其中 46 条同属「小额敞口是否检查」一类，逐条点不现实。
+   * 单独开一条路由而不是让前端循环调 74 次单条接口：Cloudflare 上每次写操作都要把
+   * 整份工作区快照搬进 Durable Object 存储，循环调用等于搬 74 次。这里只搬一次。
+   *
+   * 把 74 个客户标记为本年不检查是合规决定，所以原因必填，且每条都单独留痕、
+   * 记录操作人——批量只是省点击，不是省责任。
+   */
+  bulkTaskDisposition(id: string, body: { taskIds: string[]; value: "skip" | "reopen"; reason: string }) {
+    const run = this.requireRun(id);
+    this.assertRunEditable(run);
+    const reason = body.reason?.trim();
+    if (!reason) throw new BadRequestException("批量确认必须填写原因，原因会写入审计留痕");
+    const taskIds = [...new Set(body.taskIds ?? [])];
+    if (!taskIds.length) throw new BadRequestException("请先选择要处理的任务");
+
+    const known = new Set(run.tasks.map((task) => task.id));
+    const missing = taskIds.filter((taskId) => !known.has(taskId));
+    if (missing.length) throw new BadRequestException(`任务不存在：${missing.join("、")}`);
+
+    // 逐条走和单条处理完全相同的路径，保证留痕与状态推导一致；只在最后落一次盘。
+    let next = run;
+    for (const taskId of taskIds) {
+      next = overrideDecision(next, taskId, "manualDisposition", body.value, reason, this.operator);
+    }
+    this.replaceRun(next);
+    this.persistState();
+    return next;
+  }
+
   adjustProjectTaskCount(id: string, projectId: string, body: { checkType: Task["checkType"]; count: number; reason: string }) {
     const run = this.requireRun(id);
     this.assertRunEditable(run);

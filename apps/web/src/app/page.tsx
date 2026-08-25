@@ -792,7 +792,7 @@ export default function Home() {
             request={request}
           />
         ) : null}
-        {view === "tasks" ? <TasksView run={displayRun} /> : null}
+        {view === "tasks" ? <TasksView run={displayRun} onNavigate={navigateTo} /> : null}
         {view === "export" ? <ExportView run={displayRun} onNavigate={navigateTo} /> : null}
         {view === "archive" ? <ArchiveView runs={data.officialRuns} selectedRunId={routeState.run} onNavigate={navigateTo} request={request} /> : null}
         <GenerationProgressOverlay state={generation} onClose={closeGeneration} onViewSchedule={viewGeneratedSchedule} onArchive={archiveGeneratedRun} />

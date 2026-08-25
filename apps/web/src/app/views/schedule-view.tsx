@@ -165,7 +165,8 @@ export function ManualTaskQueue({
   filterMode,
   filters,
   onSelectTask,
-  onToggleManual
+  onToggleManual,
+  onBulkSkip
 }: {
   run: SchedulingRun;
   projects: Project[];
@@ -176,6 +177,8 @@ export function ManualTaskQueue({
   filters: ScheduleFilterState;
   onSelectTask: (task: Task) => void;
   onToggleManual: () => void;
+  /** 批量确认本年不安排。选中的任务由本组件维护，原因由上层弹窗收集。 */
+  onBulkSkip: (tasks: Task[]) => void;
 }) {
   const projectById = useMemo(() => new Map(projects.map((project) => [project.id, project])), [projects]);
   const personById = useMemo(() => new Map(people.map((person) => [person.id, person])), [people]);
@@ -190,6 +193,17 @@ export function ManualTaskQueue({
     [algorithmPersonTypeLabels, allManualTasks, filters, personById, personByName, projectById]
   );
   const active = filterMode === "manual";
+
+  // 默认一个都不选：把一批客户标记为本年不检查是合规决定，不能靠「全选」顺手点掉。
+  const [picked, setPicked] = useState<string[]>([]);
+  const pickedSet = new Set(picked);
+  const visibleIds = manualTasks.map((task) => task.id);
+  useEffect(() => {
+    setPicked((current) => current.filter((id) => visibleIds.includes(id)));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [visibleIds.join(",")]);
+  const pickedTasks = manualTasks.filter((task) => pickedSet.has(task.id));
+
   return (
     <section className={`panel manual-queue ${active ? "active" : "collapsed"}`}>
       <div className="section-title">
@@ -204,20 +218,36 @@ export function ManualTaskQueue({
       </div>
       {active ? (
         <div className="manual-task-list">
+          {pickedTasks.length ? (
+            <div className="manual-bulk-bar">
+              <span>已选 {pickedTasks.length} 项</span>
+              <button className="button" onClick={() => setPicked([])} type="button">清空选择</button>
+              <button className="button primary" onClick={() => onBulkSkip(pickedTasks)} type="button">
+                批量确认本年不安排
+              </button>
+            </div>
+          ) : null}
           {manualTasks.map((task) => (
-            <button
-              className={`manual-task ${selectedTaskId === task.id ? "active" : ""}`}
-              key={task.id}
-              onClick={() => onSelectTask(task)}
-              type="button"
-            >
-              <div>
-                <span>项目编号 {task.projectId} · {checkTypeText(task.checkType)}</span>
-                <strong>{task.projectName}</strong>
-              </div>
-              <p>缺失：{taskMissingItems(task).join("、")}</p>
-              <small>{assigneeDisplayNameForTask(task, personById, personByName)}｜选择负责人/日期</small>
-            </button>
+            <div className={`manual-task ${selectedTaskId === task.id ? "active" : ""}`} key={task.id}>
+              <label className="manual-task-pick" onClick={(event) => event.stopPropagation()}>
+                <input
+                  aria-label={`选择 ${task.projectName}`}
+                  checked={pickedSet.has(task.id)}
+                  onChange={(event) =>
+                    setPicked((current) => (event.target.checked ? [...current, task.id] : current.filter((id) => id !== task.id)))
+                  }
+                  type="checkbox"
+                />
+              </label>
+              <button className="manual-task-body" onClick={() => onSelectTask(task)} type="button">
+                <div>
+                  <span>项目编号 {task.projectId} · {checkTypeText(task.checkType)}</span>
+                  <strong>{task.projectName}</strong>
+                </div>
+                <p>缺失：{taskMissingItems(task).join("、")}</p>
+                <small>{assigneeDisplayNameForTask(task, personById, personByName)}｜选择负责人/日期</small>
+              </button>
+            </div>
           ))}
           {!manualTasks.length ? <div className="empty compact">当前筛选下没有待人工任务。</div> : null}
         </div>
@@ -570,11 +600,16 @@ export function TaskResolutionCard({
   run,
   task,
   people,
+  todo,
+  onNavigate,
   request
 }: {
   run: SchedulingRun;
   task: Task | null;
   people: Person[];
+  /** 该项目的待办结论，用于「本项目没有任务」时告诉用户去哪处理。 */
+  todo: ProjectTodo;
+  onNavigate: (view: View, params?: RouteState) => void;
   request: WorkspaceRequest;
 }) {
   const [assigneeId, setAssigneeId] = useState(() => assigneeFormValueForTask(task, people));
@@ -611,7 +646,37 @@ export function TaskResolutionCard({
     setMessage(null);
   }, [task?.id]);
 
-  if (!task) return null;
+  // 项目没有任务时此前整张卡不渲染，用户只看到「本项目不生成检查任务」一句话。
+  // 但零任务分两种：本年免检（不用管）和数据/口径缺口（要去别处补）——后者
+  // 恰恰最需要指路，却什么都看不到。
+  if (!task) {
+    return (
+      <div className="task-resolution-card">
+        <div className="decision-head">
+          <span>本项目没有检查任务</span>
+          <span className="chip">{todo.label}</span>
+        </div>
+        <p className="muted">{todo.detail}</p>
+        {todo.owner ? <p className="muted">确认人：{todo.owner}</p> : null}
+        {todo.actions.length ? (
+          <div className="inline-actions">
+            {todo.actions.map((action) => (
+              <button
+                className="button primary"
+                key={action.text}
+                onClick={() => onNavigate(action.target.view, action.target.params)}
+                type="button"
+              >
+                {action.text}
+              </button>
+            ))}
+          </div>
+        ) : (
+          <div className="action-message success">本年无需安排检查，也无需任何处理。</div>
+        )}
+      </div>
+    );
+  }
 
   const assigneeChanged = assigneeId !== (task.assigneeId ?? "");
   const dateChanged = scheduledDate !== (task.scheduledDate ?? "");
@@ -878,7 +943,9 @@ export function DecisionDrawer({
   tagLibrary,
   projectId,
   selectedTaskId,
+  todo,
   onTaskSelect,
+  onNavigate,
   request
 }: {
   run: SchedulingRun;
@@ -887,7 +954,9 @@ export function DecisionDrawer({
   tagLibrary: TagDefinition[];
   projectId: string;
   selectedTaskId: string | null;
+  todo: ProjectTodo;
   onTaskSelect: (taskId: string) => void;
+  onNavigate: (view: View, params?: RouteState) => void;
   request: WorkspaceRequest;
 }) {
   const projectById = useMemo(() => new Map(projects.map((project) => [project.id, project])), [projects]);
@@ -998,7 +1067,7 @@ export function DecisionDrawer({
         ) : (
           <div className="empty compact">本项目不生成检查任务。</div>
         )}
-        <TaskResolutionCard run={run} task={selectedTask} people={people} request={request} />
+        <TaskResolutionCard run={run} task={selectedTask} people={people} todo={todo} onNavigate={onNavigate} request={request} />
       </section>
 
       <section className="schedule-detail-section">
@@ -1127,8 +1196,10 @@ export function ScheduleTaskDrawer({
   tagLibrary,
   projectId,
   selectedTaskId,
+  todo,
   onTaskSelect,
   onClose,
+  onNavigate,
   request
 }: {
   open: boolean;
@@ -1138,8 +1209,10 @@ export function ScheduleTaskDrawer({
   tagLibrary: TagDefinition[];
   projectId: string;
   selectedTaskId: string | null;
+  todo: ProjectTodo;
   onTaskSelect: (taskId: string) => void;
   onClose: () => void;
+  onNavigate: (view: View, params?: RouteState) => void;
   request: WorkspaceRequest;
 }) {
   const project = projects.find((item) => item.id === projectId);
@@ -1186,7 +1259,9 @@ export function ScheduleTaskDrawer({
             tagLibrary={tagLibrary}
             projectId={projectId}
             selectedTaskId={selectedTask?.id ?? selectedTaskId}
+            todo={todo}
             onTaskSelect={onTaskSelect}
+            onNavigate={onNavigate}
             request={request}
           />
         </div>
@@ -1234,6 +1309,44 @@ export function ScheduleView({
   );
 
   const [filterMode, setFilterMode] = useState<ScheduleFilter>(routeState.filter ?? null);
+  // 批量确认的待确认清单与原因。原因必填，弹窗里收集后随请求写入每一条留痕。
+  const [bulkTasks, setBulkTasks] = useState<Task[]>([]);
+  const [bulkReason, setBulkReason] = useState("业务确认：本年不安排检查");
+  const [bulkSaving, setBulkSaving] = useState(false);
+  const [bulkMessage, setBulkMessage] = useState<string | null>(null);
+
+  // 确认人来自待办本身（制度未量化的口径才有）。系统是共享口令、认不出人，
+  // 所以这里只做提示，责任靠留痕里的操作人，不能靠权限强制。
+  const bulkConfirmOwner = bulkTasks.length
+    ? (todoIssuesByProject.get(bulkTasks[0]!.projectId) ?? [])
+        .map((issue) => issue.confirmOwner)
+        .find(Boolean)
+    : null;
+  const bulkConfirmOwnerLabel = bulkConfirmOwner
+    ? `${bulkConfirmOwner.roleLabel}${bulkConfirmOwner.personName ? ` · ${bulkConfirmOwner.personName}` : ""}`
+    : null;
+
+  const submitBulkSkip = async () => {
+    const reason = bulkReason.trim();
+    if (!reason) {
+      setBulkMessage("请填写原因，原因会写入每一条审计留痕");
+      return;
+    }
+    setBulkSaving(true);
+    setBulkMessage(null);
+    try {
+      await request<SchedulingRun>(`/runs/${run.id}/tasks/bulk-disposition`, {
+        method: "POST",
+        body: JSON.stringify({ taskIds: bulkTasks.map((task) => task.id), value: "skip", reason })
+      });
+      setBulkTasks([]);
+    } catch (error) {
+      setBulkMessage(error instanceof Error ? readableApiError(error.message) : "批量确认失败");
+    } finally {
+      setBulkSaving(false);
+    }
+  };
+
   const [scheduleFilters, setScheduleFilters] = useState<ScheduleFilterState>(() => scheduleFilterStateFromRoute(routeState));
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(routeState.task ?? null);
   const [isTaskDrawerOpen, setIsTaskDrawerOpen] = useState(Boolean(routeState.project || routeState.task));
@@ -1478,8 +1591,43 @@ export function ScheduleView({
           filters={scheduleFilters}
           onSelectTask={selectTask}
           onToggleManual={toggleManual}
+          onBulkSkip={(tasks) => { setBulkTasks(tasks); setBulkMessage(null); }}
         />
       </div>
+      {bulkTasks.length ? (
+        <div className="generation-backdrop">
+          <section className="generation-dialog" role="dialog" aria-modal="true" aria-label="批量确认本年不安排">
+            <div className="generation-head">
+              <div>
+                <span className="eyebrow">发布前人工确认</span>
+                <h3>确认这 {bulkTasks.length} 项本年不安排检查</h3>
+              </div>
+            </div>
+            <p className="muted">
+              确认后这些任务将移出待人工队列，并按「人工确认不安排」计入正式方案。每一条都会单独留痕，记录操作人和下面填写的原因。
+            </p>
+            {bulkConfirmOwnerLabel ? <p className="muted">该类事项的确认人：{bulkConfirmOwnerLabel}</p> : null}
+            <div className="bulk-task-names">
+              {bulkTasks.slice(0, 12).map((task) => (
+                <span className="chip" key={task.id}>{task.projectName}</span>
+              ))}
+              {bulkTasks.length > 12 ? <span className="chip">+{bulkTasks.length - 12}</span> : null}
+            </div>
+            <label className="bulk-reason">
+              <span>原因（必填）</span>
+              <input className="search" onChange={(event) => setBulkReason(event.target.value)} value={bulkReason} />
+            </label>
+            {bulkMessage ? <div className="action-message error">{bulkMessage}</div> : null}
+            <div className="inline-actions">
+              <button className="button" disabled={bulkSaving} onClick={() => setBulkTasks([])} type="button">取消</button>
+              <button className="button primary" disabled={bulkSaving || !bulkReason.trim()} onClick={() => void submitBulkSkip()} type="button">
+                {bulkSaving ? "处理中" : `确认 ${bulkTasks.length} 项本年不安排`}
+              </button>
+            </div>
+          </section>
+        </div>
+      ) : null}
+
       <ScheduleTaskDrawer
         open={isTaskDrawerOpen}
         run={run}
@@ -1488,8 +1636,10 @@ export function ScheduleView({
         tagLibrary={tagLibrary}
         projectId={selectedId}
         selectedTaskId={selectedTaskId}
+        todo={todoByProject.get(selectedId) ?? projectTodoSummary([], projectSchedulingReadiness(projects.find((item) => item.id === selectedId) ?? projects[0]!))}
         onTaskSelect={selectTaskInDrawer}
         onClose={() => setIsTaskDrawerOpen(false)}
+        onNavigate={onNavigate}
         request={request}
       />
     </div>

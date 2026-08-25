@@ -255,6 +255,15 @@ export const workspaceRoutes: RouteDefinition[] = [
   },
   {
     method: "POST",
+    path: "runs/:id/tasks/bulk-disposition",
+    handler: (r) =>
+      r.service.bulkTaskDisposition(
+        param(r, "id"),
+        body<{ taskIds: string[]; value: "skip" | "reopen"; reason: string }>(r)
+      )
+  },
+  {
+    method: "POST",
     path: "runs/:id/projects/:projectId/task-count",
     handler: (r) =>
       r.service.adjustProjectTaskCount(

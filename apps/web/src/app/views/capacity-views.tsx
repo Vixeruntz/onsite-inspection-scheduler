@@ -4,7 +4,8 @@ import type { SchedulingRun } from "@inspection/domain";
 import { DEFAULT_ONSITE_PER_WEEK, availableWeeks, diffRuns } from "@inspection/scheduler";
 import { BarChart3, Play, RefreshCw, Users } from "lucide-react";
 import { peopleCapacity } from "../../lib/demo";
-import { scheduleDiffKindLabel, taskStatusLabel } from "../labels";
+import type { RouteState, View } from "../routing";
+import { checkTypeText, isManualTask, scheduleDiffKindLabel, taskStatusLabel } from "../labels";
 
 /**
  * 人员负荷、试算对比、任务执行三个只读视图。
@@ -141,7 +142,11 @@ export function WhatIfView({ run, assetRun }: { run: SchedulingRun; assetRun: Sc
   );
 }
 
-export function TasksView({ run }: { run: SchedulingRun }) {
+export function TasksView({ run, onNavigate }: { run: SchedulingRun; onNavigate: (view: View, params?: RouteState) => void }) {
+  // 执行追踪是发布后的任务台账。还没确认的任务谈不上「执行」，它们属于排期方案页。
+  // 此前这里把它们和已排期任务混在一张只读表里，用户看到「待人工确认」却无处可点。
+  const pendingManual = run.tasks.filter(isManualTask);
+
   return (
     <section className="panel">
       <div className="section-title">
@@ -151,6 +156,17 @@ export function TasksView({ run }: { run: SchedulingRun }) {
         </div>
         <RefreshCw size={18} color="#0f7578" />
       </div>
+
+      {pendingManual.length ? (
+        <button
+          className="action-message warn tasks-pending-banner"
+          onClick={() => onNavigate("schedule", { filter: "manual", section: "manualQueue" })}
+          type="button"
+        >
+          本方案还有 {pendingManual.length} 项待人工确认，尚未纳入执行。点击去排期方案处理。
+        </button>
+      ) : null}
+
       <div className="table-wrap">
         <table>
           <thead>
@@ -163,17 +179,27 @@ export function TasksView({ run }: { run: SchedulingRun }) {
             </tr>
           </thead>
           <tbody>
-            {run.tasks.map((task) => (
-              <tr key={task.id}>
-                <td>{task.projectName}</td>
-                <td>{task.checkType === "onsite" ? "现场" : "非现场"}</td>
-                <td>{task.assigneeName ?? "待安排"}</td>
-                <td>{task.scheduledDate ? `${task.scheduledDate}~${task.endDate?.slice(5)}` : "待人工"}</td>
-                <td>
-                  <span className="chip">{taskStatusLabel[task.status]}</span>
-                </td>
-              </tr>
-            ))}
+            {run.tasks.map((task) => {
+              const pending = isManualTask(task);
+              return (
+                <tr
+                  className={pending ? "row-actionable" : ""}
+                  key={task.id}
+                  onClick={pending ? () => onNavigate("schedule", { filter: "manual", project: task.projectId, task: task.id, section: "manualQueue" }) : undefined}
+                  title={pending ? "点击去排期方案确认这条任务" : undefined}
+                >
+                  <td>{task.projectName}</td>
+                  <td>{checkTypeText(task.checkType)}</td>
+                  <td>{task.assigneeName ?? "待人工确认"}</td>
+                  <td>{task.scheduledDate ? `${task.scheduledDate}~${task.endDate?.slice(5)}` : "待人工确认"}</td>
+                  <td>
+                    <span className={`chip ${pending ? "warning-chip" : ""}`}>
+                      {pending ? "待确认 · 未纳入执行" : taskStatusLabel[task.status]}
+                    </span>
+                  </td>
+                </tr>
+              );
+            })}
           </tbody>
         </table>
       </div>

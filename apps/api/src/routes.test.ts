@@ -160,3 +160,17 @@ describe("production deployment guards", () => {
     expect(workspaceReplicaWarning("3")).toContain("多副本");
   });
 });
+
+describe("批量确认路由", () => {
+  it("bulk-disposition 不会被 :taskId 那条参数路由抢走", () => {
+    const match = matchRoute("POST", segmentsOf("runs/run-1/tasks/bulk-disposition"));
+    expect(match?.route.path).toBe("runs/:id/tasks/bulk-disposition");
+    expect(match?.params.id).toBe("run-1");
+  });
+
+  it("单条 override 仍然走原路由", () => {
+    const match = matchRoute("POST", segmentsOf("runs/run-1/tasks/task-9/override"));
+    expect(match?.route.path).toBe("runs/:id/tasks/:taskId/override");
+    expect(match?.params.taskId).toBe("task-9");
+  });
+});

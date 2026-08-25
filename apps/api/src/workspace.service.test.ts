@@ -412,3 +412,53 @@ describe("人工调整的审计留痕", () => {
     expect(log?.override?.operator).toBe("张三");
   });
 });
+
+describe("批量确认待人工任务", () => {
+  const manualTaskIds = (service: WorkspaceService) => {
+    const run = service.summary().publishCandidateRun ?? service.summary().currentRun;
+    return {
+      runId: run.id,
+      ids: run.tasks.filter((task) => task.status === "manual_needed" || task.status === "unplaceable").map((task) => task.id)
+    };
+  };
+
+  it("批量确认本年不安排后，这些任务移出待人工队列", () => {
+    const service = new WorkspaceService();
+    service.setOperator("徐珺");
+    const { runId, ids } = manualTaskIds(service);
+    const picked = ids.slice(0, 3);
+    expect(picked.length).toBeGreaterThan(0);
+    const before = (service.summary().publishCandidateRun ?? service.summary().currentRun).audit.pendingManual;
+
+    const next = service.bulkTaskDisposition(runId, { taskIds: picked, value: "skip", reason: "业务确认本年不安排" });
+
+    expect(next.audit.pendingManual).toBe(before - picked.length);
+    for (const id of picked) {
+      expect(next.tasks.find((task) => task.id === id)?.status).toBe("exempted");
+    }
+  });
+
+  it("每一条都要单独留痕并记录操作人——批量只省点击，不省责任", () => {
+    const service = new WorkspaceService();
+    service.setOperator("徐珺");
+    const { runId, ids } = manualTaskIds(service);
+    const picked = ids.slice(0, 2);
+    const next = service.bulkTaskDisposition(runId, { taskIds: picked, value: "skip", reason: "业务确认本年不安排" });
+    const logs = next.decisionLogs.filter((entry) => entry.override?.reason === "业务确认本年不安排");
+    expect(logs.length).toBe(picked.length);
+    expect(logs.every((entry) => entry.override?.operator === "徐珺")).toBe(true);
+  });
+
+  it("原因必填：把一批客户标记为本年不检查是合规决定", () => {
+    const service = new WorkspaceService();
+    const { runId, ids } = manualTaskIds(service);
+    expect(() => service.bulkTaskDisposition(runId, { taskIds: ids.slice(0, 1), value: "skip", reason: "   " })).toThrow(/原因/);
+  });
+
+  it("没选任务、或任务不存在时明确报错，不静默成功", () => {
+    const service = new WorkspaceService();
+    const { runId } = manualTaskIds(service);
+    expect(() => service.bulkTaskDisposition(runId, { taskIds: [], value: "skip", reason: "理由" })).toThrow(/选择/);
+    expect(() => service.bulkTaskDisposition(runId, { taskIds: ["task-不存在"], value: "skip", reason: "理由" })).toThrow(/不存在/);
+  });
+});
