@@ -64,6 +64,15 @@ export class InspectionSchedulerContainer extends Container<Env> {
    */
   private restored = false;
 
+  /**
+   * 恢复动作的记忆化 Promise，用来串行化并发的首批请求。
+   *
+   * 这里不能用 ctx.blockConcurrencyWhile：它会锁住整个 DO，而 Container SDK 的
+   * 运行状态跟踪也依赖 DO 上的异步操作，一并被挡住之后 super.fetch 会报
+   * "The container is not running"——实测就是这么失败的。
+   */
+  private restoring: Promise<void> | null = null;
+
   constructor(ctx: ConstructorParameters<typeof Container>[0], env: Env) {
     super(ctx, env);
     this.adminToken = env.WORKSPACE_ADMIN_TOKEN ?? "";
@@ -170,14 +179,22 @@ export class InspectionSchedulerContainer extends Container<Env> {
   }
 
   override async fetch(request: Request): Promise<Response> {
-    // 容器每次启动后灌一次。blockConcurrencyWhile 保证灌完之前不放行其他请求，
-    // 否则并发的第一批请求会读到空工作区。
+    // 先确保容器真的在跑：本方法也会被容器启动前到达的请求触发，
+    // 而下面的恢复动作本身就要往容器里发请求。
+    await this.startAndWaitForPorts();
+
+    // 容器每次启动后灌一次。并发的首批请求共享同一个 Promise，
+    // 否则它们会读到空工作区。
     if (!this.restored) {
-      await this.ctx.blockConcurrencyWhile(async () => {
-        if (this.restored) return;
-        await this.restoreIntoContainer();
-        this.restored = true;
-      });
+      this.restoring ??= this.restoreIntoContainer()
+        .then(() => {
+          this.restored = true;
+        })
+        .finally(() => {
+          // 失败时清掉，让下一次请求可以重试，而不是永久卡在失败状态。
+          if (!this.restored) this.restoring = null;
+        });
+      await this.restoring;
     }
 
     const response = await super.fetch(request);
@@ -193,10 +210,12 @@ export class InspectionSchedulerContainer extends Container<Env> {
   onStart() {
     // 新容器起来了，磁盘是空的，下一次请求必须重新灌入。
     this.restored = false;
+    this.restoring = null;
   }
 
   onStop() {
     this.restored = false;
+    this.restoring = null;
   }
 
   onError(error: unknown) {

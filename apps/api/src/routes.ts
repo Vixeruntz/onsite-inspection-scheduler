@@ -365,6 +365,12 @@ export const workspaceAccessWarning = () => {
 export const workspacePersistenceWarning = () => {
   if (process.env.WORKSPACE_STATE_PATH?.trim()) return null;
   if (process.env.NODE_ENV !== "production") return null;
+  // 与 WorkspaceService.assertPersistenceConfigured 保持同一套逃生门。
+  // 此前只有那一处认这个变量，本处不认：Cloudflare Containers 里持久化由宿主
+  // 用 DO 存储承载、容器如实声明磁盘是临时的，结果被这里判成误配，
+  // instrumentation 抛错后 process.exit，容器一起来就死，
+  // 外层只看到 "The container is not running"。
+  if (process.env.ALLOW_EPHEMERAL_WORKSPACE === "true") return null;
   return "未设置 WORKSPACE_STATE_PATH。工作区状态只存在于内存中，重启即丢失全部项目维护、人工调整和已生成排期。请将 WORKSPACE_STATE_PATH 设为可持久化路径（例如 /data/workspace-state.json）后再启动。";
 };
 
