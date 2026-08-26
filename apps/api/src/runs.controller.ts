@@ -77,7 +77,9 @@ export class RunsController {
     return result;
   }
 
-  @Get("*")
+  // 通配符写成 {*path} 而不是 "*"：Express 5 的 path-to-regexp v8 不接受裸星号，
+  // 会在启动时抛错。这三个入口是整个 API 的门面，一旦匹配不上就是全线 404。
+  @Get("{*path}")
   handleGet(
     @Req() request: ExpressLikeRequest,
     @Headers("authorization") authorization?: string,
@@ -87,7 +89,7 @@ export class RunsController {
   }
 
   // 200 rather than Nest's default 201 so both hosts return identical statuses.
-  @Post("*")
+  @Post("{*path}")
   @HttpCode(200)
   @UseInterceptors(FileInterceptor("file"))
   handlePost(
@@ -101,7 +103,7 @@ export class RunsController {
     return this.dispatch("POST", request, body, { authorization, token, operator }, file);
   }
 
-  @Patch("*")
+  @Patch("{*path}")
   handlePatch(
     @Req() request: ExpressLikeRequest,
     @Body() body: unknown,

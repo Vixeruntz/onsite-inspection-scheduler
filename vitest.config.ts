@@ -7,9 +7,9 @@ export default defineConfig({
     include: ["packages/**/*.test.ts", "apps/**/*.test.ts", "apps/**/*.test.tsx"],
     environment: "node"
   },
-  // 用自动 JSX 运行时，和 Next 编译应用时一致；否则每个 .tsx 测试都得自己 import React，
-  // 而且走的是和生产不同的转换路径。
-  esbuild: { jsx: "automatic" },
+  // Vite 8 起转换器换成 oxc，JSX 运行时在这里配。用自动运行时，与 Next 编译应用时一致；
+  // 否则每个 .tsx 测试都得自己 import React，走的还是和生产不同的转换路径。
+  oxc: { jsx: { runtime: "automatic" } },
   resolve: {
     alias: {
       "@inspection/domain": fileURLToPath(new URL("./packages/domain/src/index.ts", import.meta.url)),
