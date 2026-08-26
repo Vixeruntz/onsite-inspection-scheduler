@@ -14,12 +14,11 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { projectStatus, statusLabel } from "../../lib/demo";
 import { businessFieldLabel, projectChangeStatusLabel, projectChangeTypeLabel } from "../labels";
 import { issuesByProject, projectTodoSummary } from "../plan-status";
-import { EnergyBulkValue, EnergyFieldKey, EnergyMissingFilter, ProjectFieldRequirement, ProjectFieldSection, ProjectPostSaveNextAction, ProjectSaveState, ProjectSchedulingReadiness, applyEnergyPreviewUpdates, coreProjectFieldSections, emptyEnergyBulkValues, energyBooleanLabel, energyFieldKeys, energyFieldLabels, energyFieldMissing, energyFilterLabels, getProjectFieldRequirements, isEnergyR5ScopeProject, projectFrequencyBasis, projectIsExempted, projectPendingItems, projectSavePayload, projectSchedulingReadiness, requirement, validateProjectDraft } from "../readiness";
+import { EnergyBulkValue, EnergyFieldKey, EnergyMissingFilter, ProjectFieldRequirement, ProjectFieldSection, ProjectPostSaveNextAction, ProjectSaveState, ProjectSchedulingReadiness, applyEnergyPreviewUpdates, coreProjectFieldSections, emptyEnergyBulkValues, energyBooleanLabel, energyFieldKeys, energyFieldLabels, energyFieldMissing, energyFilterLabels, getProjectFieldRequirements, isEnergyR5ScopeProject, projectIsExempted, projectSavePayload, projectSchedulingReadiness, requirement, validateProjectDraft } from "../readiness";
 import { type ProjectReadinessFilter, type RouteState, type View, viewHref } from "../routing";
 import { readableApiError } from "../rule-drafts";
 import { offsiteChannelOptions, parseNumberList, projectResponsibilityOptions } from "../schedule-model";
-import { tagNamesByCategory } from "../tags";
-import { GateBadge, IssueList, MetricAction, ProjectTodoCell, TagSelector, scrollToSectionElement } from "../ui/primitives";
+import { IssueList, MetricAction, ProjectTodoCell, scrollToSectionElement } from "../ui/primitives";
 import { WorkspaceRequest } from "../workspace-client";
 
 export function ProjectHandlingDrawer({
@@ -313,9 +312,7 @@ export function ProjectInputView({
   // 检查以客户为单位（细则第八条）。同一客户的多笔融资在表格里标出来，
   // 业务才看得出「这个客户今年一共几次」而不是逐笔各看各的。
   const customerIndex = useMemo(() => buildCustomerIndex(projects), [projects]);
-  const inScopeProjects = projects.filter((project) => !projectIsExempted(project));
   const exemptedProjects = projects.filter(projectIsExempted);
-  const currentRuleIssues = issueBoard.issues.filter((issue) => issue.kind === "rule_gap");
   // 全部类型的待办按项目建索引（口径类是跨项目聚合的，issuesByProject 会按 projectIds 展开）。
   // 「待处理事项」列和上方的规则影响面板共用这一份，不再各建各的。
   const todoIssuesByProject = issuesByProject(issueBoard);
@@ -332,9 +329,6 @@ export function ProjectInputView({
   const ruleImpactsByProject = new Map<string, PublishIssue[]>(
     [...todoIssuesByProject].map(([projectId, list]) => [projectId, list.filter((issue) => issue.kind === "rule_gap")])
   );
-  const ruleImpactProjectCount = [...ruleImpactsByProject.values()].filter((list) => list.length).length;
-  const missingResponsibilityProjects = projects.filter((project) => !project.primaryResponsibleDept);
-  const warningPlanProjects = projects.filter((project) => project.isWarning && !project.warningPlan);
   // 汇总带按「待处理事项」组织，和表格最后一列同源，点击即筛选下方表格。
   // 原先这里是六个各不相干的口径（规则影响、待补项目字段、主责待维护…），
   // 看完仍然不知道「我现在该做什么」。
@@ -965,6 +959,66 @@ export function ProjectInputView({
         </section>
       ) : null}
 
+      {/*
+        下面两块是阶段 6.1 拆分 page.tsx 时掉队的，2026-08-26 补回。
+        它们不是被别的东西取代了——全站找不到第二个入口，而后端数据一直都在。
+        页面上有「冻结项目池」这个动作，却看不到冻的是哪些变化、有没有阻断问题，
+        等于让人闭着眼睛签字。
+      */}
+      {issues.length ? (
+        <section className="panel">
+          <div className="section-title">
+            <div>
+              <h2>数据质量</h2>
+              <span>冻结项目池之前，阻断项必须先修正</span>
+            </div>
+            <AlertTriangle size={18} color="#b7791f" />
+          </div>
+          <IssueList issues={issues} emptyText="项目字段已通过冻结校验" />
+        </section>
+      ) : null}
+
+      {planning.projectChangeSet.items.length ? (
+        <section className="panel">
+          <div className="section-title">
+            <div>
+              <h2>年度差异确认</h2>
+              <span>本年项目池相对上一份快照的增减与字段变化，共 {planning.projectChangeSet.items.length} 条</span>
+            </div>
+            <FileDiff size={18} color="#0f7578" />
+          </div>
+          <div className="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>客户 / 项目</th>
+                  <th>变化</th>
+                  <th>业务字段</th>
+                  <th>原值</th>
+                  <th>新值</th>
+                  <th>状态</th>
+                </tr>
+              </thead>
+              <tbody>
+                {planning.projectChangeSet.items.map((item) => (
+                  <tr key={item.id}>
+                    <td>
+                      <div className="project-name">{item.projectName}</div>
+                      <div className="muted">{item.projectId}</div>
+                    </td>
+                    <td>{projectChangeTypeLabel(item.type)}</td>
+                    <td>{businessFieldLabel(item.field)}</td>
+                    <td>{item.before ?? "无"}</td>
+                    <td>{item.after ?? "已纳入年度池"}</td>
+                    <td><span className="chip">{projectChangeStatusLabel(item.status)}</span></td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      ) : null}
+
       <section className="panel" ref={tableSectionRef}>
         <div className="section-title">
           <div>
@@ -1169,555 +1223,6 @@ export function ProjectInputView({
         validationMessage={validationMessage}
       />
 
-      {/* Legacy inline project editor removed after drawer migration.
-      {draft && false ? (
-        <section className="panel project-editor-legacy-disabled">
-          <div className="section-title">
-            <div>
-              <h2>{draft.name || "未命名项目"}</h2>
-              <span>项目编号 {draft.id}｜{draft.groupName ?? "无归属集团"}｜{draft.dept || "业务部门待补"}</span>
-            </div>
-            <div className="inline-actions">
-              <button className="button primary" onClick={saveDraftAndValidate}>保存并校验</button>
-              <button className="button" onClick={saveDraft}>保存</button>
-              <button className="button" onClick={() => setDraft(null)}>取消</button>
-            </div>
-          </div>
-          <div className="project-editor-summary">
-            <div className="project-editor-title">
-              <span className={`chip ${draftReadiness?.status === "ready" ? "success-chip" : draftReadiness?.status === "missing_fields" ? "danger-chip" : ""}`}>
-                {draftReadiness?.statusLabel ?? "待校验"}
-              </span>
-              <strong>{draft.name || "未命名项目"}</strong>
-              <p>{draft.groupName ?? "无归属集团"} · {draft.dept || "业务部门待补"} · {labelMaps.customerType[draft.customerType]} · {labelMaps.bizType[draft.bizType]}</p>
-            </div>
-            <div className="project-editor-facts">
-              <div><span>检查对象</span><strong>{labelMaps.partyType[draft.partyType]}</strong></div>
-              <div><span>风险敞口</span><strong>{(draft.exposureBalance / 100_000_000).toFixed(2)} 亿</strong></div>
-              <div><span>频次依据</span><strong>{draftReadiness?.frequencyBasis ?? projectFrequencyBasis(draft)}</strong></div>
-              <div><span>责任人</span><strong>现场 {draft.onsiteMaintainerName ?? "待维护"} / 非现场 {draft.offsiteMaintainerName ?? "待维护"}</strong></div>
-            </div>
-          </div>
-          {validationMessage ? <p className="helper-text">{validationMessage}</p> : null}
-          {draftReadiness && draftReadiness.missingFields.length ? (
-            <div className="requirement-guide">
-              <div>
-                <strong>本项目还差哪些必要信息</strong>
-                <p>{activeRequirement?.reason ?? "按待补内容补齐后即可重新校验。"}</p>
-              </div>
-              <div className="chips editor-alert-chips">
-                {draftReadiness.fieldRequirements.map((item) => (
-                  <button className={`chip chip-button danger-chip ${activeRequirement?.key === item.key ? "active" : ""}`} type="button" key={item.key} onClick={() => focusRequirement(item)} title={item.reason}>
-                    {item.label}
-                  </button>
-                ))}
-              </div>
-            </div>
-          ) : (
-            <div className="requirement-guide success">
-              <div>
-                <strong>项目字段完整</strong>
-                <p>本项目已经满足排期规则需要的项目字段。</p>
-              </div>
-            </div>
-          )}
-          {draftRuleImpacts.length ? (
-            <div className="requirement-guide">
-              <div>
-                <strong>规则影响</strong>
-                <p>项目字段完整，后续由规则维护处理。</p>
-              </div>
-              <div className="chips editor-alert-chips">
-                {draftRuleImpacts.map((issue) => (
-                  <a className="chip chip-link warning-chip" href={viewHref("rulesInput", { rule: issue.technicalRuleId ?? undefined, project: draft.id, panel: "draft" })} key={issue.id}>
-                    命中 {issue.technicalRuleId} · 待规则确认
-                  </a>
-                ))}
-              </div>
-            </div>
-          ) : null}
-          <div className="editor-grid project-editor-grid">
-            <div className="policy-editor-stack">
-              <details className={`policy-editor-section ${activeSection === "basic" ? "active-requirement-section" : ""}`} open={isSectionOpen("basic")} onToggle={(event) => handleProjectSectionToggle("basic", event.currentTarget.open)}>
-                <summary className="policy-editor-heading"><span>必要字段</span><strong>基础信息</strong></summary>
-                {sectionRequirement("basic") ? <p className="requirement-reason">{sectionRequirement("basic")?.reason}</p> : null}
-                <div className="form-grid">
-                  <label className={`field-label ${isFieldHighlighted("name") ? "field-label-missing" : ""}`}>客户名称<input ref={setFieldRef("name")} className="search" value={draft.customerName ?? draft.name} onChange={(event) => updateDraft({ name: event.target.value, customerName: event.target.value })} /></label>
-                  <label className="field-label">融资项目名称<input className="search" value={draft.projectName ?? ""} placeholder="同一客户多笔融资时填写" onChange={(event) => updateDraft({ projectName: event.target.value || null })} /></label>
-                  <label className={`field-label ${isFieldHighlighted("dept") ? "field-label-missing" : ""}`}>业务部门<input ref={setFieldRef("dept")} className="search" value={draft.dept} onChange={(event) => updateDraft({ dept: event.target.value })} /></label>
-                  <label>归属集团编号<input className="search" value={draft.groupId ?? ""} onChange={(event) => updateDraft({ groupId: event.target.value || null })} /></label>
-                  <label>归属集团名称<input className="search" value={draft.groupName ?? ""} onChange={(event) => updateDraft({ groupName: event.target.value || null })} /></label>
-                  <label>检查对象<select className="select" value={draft.partyType} onChange={(event) => updateDraft({ partyType: event.target.value as Project["partyType"] })}>{Object.entries(labelMaps.partyType).map(([value, label]) => <option value={value} key={value}>{label}</option>)}</select></label>
-                  <label>业务类型<select className="select" value={draft.bizType} onChange={(event) => updateDraft({ bizType: event.target.value as Project["bizType"] })}>{Object.entries(labelMaps.bizType).map(([value, label]) => <option value={value} key={value}>{label}</option>)}</select></label>
-                </div>
-              </details>
-              <details className={`policy-editor-section ${activeSection === "scope" ? "active-requirement-section" : ""}`} open={isSectionOpen("scope")} onToggle={(event) => handleProjectSectionToggle("scope", event.currentTarget.open)}>
-                <summary className="policy-editor-heading"><span>规则字段</span><strong>入池判断</strong></summary>
-                {sectionRequirement("scope") ? <p className="requirement-reason">{sectionRequirement("scope")?.reason}</p> : null}
-                <div className="form-grid">
-                  <label>客户类型<select className="select" value={draft.customerType} onChange={(event) => updateDraft({ customerType: event.target.value as Project["customerType"] })}>{Object.entries(labelMaps.customerType).map(([value, label]) => <option value={value} key={value}>{label}</option>)}</select></label>
-                  <label>风险分类<select className="select" value={draft.riskGrade} onChange={(event) => updateDraft({ riskGrade: event.target.value as Project["riskGrade"], isNpl: ["substandard", "doubtful", "loss"].includes(event.target.value) })}>{Object.entries(labelMaps.riskGrade).map(([value, label]) => <option value={value} key={value}>{label}</option>)}</select></label>
-                  <label className="check-line"><input type="checkbox" checked={draft.isOverdue ?? false} onChange={(event) => updateDraft({ isOverdue: event.target.checked })} />是否逾期</label>
-                  <label>风险敞口余额<input className="search" type="number" value={draft.exposureBalance} onChange={(event) => updateDraft({ exposureBalance: Number(event.target.value) })} /></label>
-                  <label className={`field-label ${isFieldHighlighted("creditStart") ? "field-label-missing" : ""}`}>授信开始<input ref={setFieldRef("creditStart")} className="search" type="date" value={draft.creditStart} onChange={(event) => updateDraft({ creditStart: event.target.value })} /></label>
-                  <label className={`field-label ${isFieldHighlighted("creditEnd") ? "field-label-missing" : ""}`}>授信结束<input ref={setFieldRef("creditEnd")} className="search" type="date" value={draft.creditEnd} onChange={(event) => updateDraft({ creditEnd: event.target.value })} /></label>
-                  <label className="check-line"><input type="checkbox" checked={draft.isSettledThisYear} onChange={(event) => updateDraft({ isSettledThisYear: event.target.checked })} />当年结清</label>
-                  <label className="check-line"><input type="checkbox" checked={draft.isNewWithin1y} onChange={(event) => updateDraft({ isNewWithin1y: event.target.checked })} />当年新增且期限不超过1年</label>
-                  <label className="check-line"><input type="checkbox" checked={draft.companySpecialRequirement ?? false} onChange={(event) => updateDraft({ companySpecialRequirement: event.target.checked })} />公司特殊要求</label>
-                </div>
-              </details>
-              <details className={`policy-editor-section ${activeSection === "frequency" ? "active-requirement-section" : ""}`} open={isSectionOpen("frequency")} onToggle={(event) => handleProjectSectionToggle("frequency", event.currentTarget.open)}>
-                <summary className="policy-editor-heading"><span>规则字段</span><strong>频次判断</strong></summary>
-                {sectionRequirement("frequency") ? <p className="requirement-reason">{sectionRequirement("frequency")?.reason}</p> : null}
-                <div className="form-grid">
-                  <label>行业<select className="select" value={draft.industry} onChange={(event) => updateDraft({ industry: event.target.value as Project["industry"] })}>{Object.entries(labelMaps.industry).map(([value, label]) => <option value={value} key={value}>{label}</option>)}</select></label>
-	                  <label className={`field-label ${isFieldHighlighted("hospitalType") ? "field-label-missing" : ""}`}>医院类型<select ref={setFieldRef("hospitalType")} className="select" value={draft.hospitalType ?? ""} onChange={(event) => updateDraft({ hospitalType: event.target.value ? event.target.value as Project["hospitalType"] : null })}><option value="">非医院/待维护</option><option value="public_hospital">公立医院</option><option value="private_hospital">民营医院</option></select></label>
-	                  <label>初始敞口<input className="search" type="number" value={draft.exposureInit} onChange={(event) => updateDraft({ exposureInit: Number(event.target.value) })} /></label>
-	                  <label className={`field-label ${isFieldHighlighted("termHalf") ? "field-label-missing" : ""}`}>项目中期<input ref={setFieldRef("termHalf")} className="search" type="date" value={draft.termHalf ?? ""} onChange={(event) => updateDraft({ termHalf: event.target.value || null })} /></label>
-	                  <label className={`field-label ${isFieldHighlighted("memberCount") ? "field-label-missing" : ""}`}>集团旗下存量客户数<input ref={setFieldRef("memberCount")} className="search" type="number" value={draft.memberCount ?? ""} onChange={(event) => updateDraft({ memberCount: event.target.value === "" ? null : Number(event.target.value) })} /></label>
-	                  <label className={`field-label ${isFieldHighlighted("relatedPartyStockCount") ? "field-label-missing" : ""}`}>担保人/母公司旗下存量客户数<input ref={setFieldRef("relatedPartyStockCount")} className="search" type="number" value={draft.relatedPartyStockCount ?? ""} onChange={(event) => updateDraft({ relatedPartyStockCount: event.target.value === "" ? null : Number(event.target.value) })} /></label>
-                  <label className={`field-label ${isFieldHighlighted("gridConnected") ? "field-label-missing" : ""}`}>并网情况<select ref={setFieldRef("gridConnected")} className="select" value={draft.gridConnected === null ? "" : String(draft.gridConnected)} onChange={(event) => updateDraft({ gridConnected: event.target.value === "" ? null : event.target.value === "true" })}><option value="">待维护</option><option value="true">是</option><option value="false">否</option></select></label>
-                  <label className={`field-label ${isFieldHighlighted("accountMonitored") ? "field-label-missing" : ""}`}>账户监管<select ref={setFieldRef("accountMonitored")} className="select" value={draft.accountMonitored === null ? "" : String(draft.accountMonitored)} onChange={(event) => updateDraft({ accountMonitored: event.target.value === "" ? null : event.target.value === "true" })}><option value="">待维护</option><option value="true">是</option><option value="false">否</option></select></label>
-                  <label className={`field-label ${isFieldHighlighted("repayClean3y") ? "field-label-missing" : ""}`}>近三年还款正常<select ref={setFieldRef("repayClean3y")} className="select" value={draft.repayClean3y === null ? "" : String(draft.repayClean3y)} onChange={(event) => updateDraft({ repayClean3y: event.target.value === "" ? null : event.target.value === "true" })}><option value="">待维护</option><option value="true">是</option><option value="false">否</option></select></label>
-                  <label className="check-line"><input type="checkbox" checked={draft.isWarning} onChange={(event) => updateDraft({ isWarning: event.target.checked })} />预警信号</label>
-                  <label className={`field-label ${isFieldHighlighted("warningPlan") ? "field-label-missing" : ""}`}>预警处理方案<input ref={setFieldRef("warningPlan")} className="search" value={draft.warningPlan ?? ""} onChange={(event) => updateDraft({ warningPlan: event.target.value || null })} /></label>
-                  <label className={`wide-field field-label ${isFieldHighlighted("approvalRequirement") ? "field-label-missing" : ""}`}>批复/决议授信后管理要求<textarea ref={setFieldRef("approvalRequirement")} value={draft.approvalRequirement ?? ""} onChange={(event) => updateDraft({ approvalRequirement: event.target.value || null })} /></label>
-                </div>
-              </details>
-              <details className={`policy-editor-section ${activeSection === "owner" ? "active-requirement-section" : ""}`} open={isSectionOpen("owner")} onToggle={(event) => handleProjectSectionToggle("owner", event.currentTarget.open)}>
-                <summary className="policy-editor-heading"><span>必要字段</span><strong>责任人</strong></summary>
-                {sectionRequirement("owner") ? <p className="requirement-reason">{sectionRequirement("owner")?.reason}</p> : null}
-                <div className="form-grid">
-                  <label className={`field-label ${isFieldHighlighted("primaryResponsibleDept") ? "field-label-missing" : ""}`}>主责口径<select ref={setFieldRef("primaryResponsibleDept")} className="select" value={draft.primaryResponsibleDept ?? ""} onChange={(event) => updateDraft({ primaryResponsibleDept: event.target.value ? event.target.value as Project["primaryResponsibleDept"] : undefined })}><option value="">待选择</option>{projectResponsibilityOptions.map((option) => <option value={option.value} key={option.value}>{option.label}</option>)}</select></label>
-                  <label>现场维护人<select className="select" value={draft.onsiteMaintainerId ?? ""} onChange={(event) => {
-                    const person = people.find((item) => item.id === event.target.value);
-                    updateDraft({ onsiteMaintainerId: event.target.value || null, onsiteMaintainerName: person?.name ?? null });
-                  }}><option value="">待维护</option>{people.map((person) => <option value={person.id} key={person.id}>{person.name}</option>)}</select></label>
-                  <label>非现场维护人<select className="select" value={draft.offsiteMaintainerId ?? ""} onChange={(event) => {
-                    const person = people.find((item) => item.id === event.target.value);
-                    updateDraft({ offsiteMaintainerId: event.target.value || null, offsiteMaintainerName: person?.name ?? null });
-                  }}><option value="">待维护</option>{people.map((person) => <option value={person.id} key={person.id}>{person.name}</option>)}</select></label>
-                  <label>配合部门<input className="search" value={draft.assistingDept ?? ""} onChange={(event) => updateDraft({ assistingDept: event.target.value || null })} /></label>
-                </div>
-              </details>
-              <details className="policy-editor-section">
-                <summary className="policy-editor-heading"><span>可选字段</span><strong>排期约束</strong></summary>
-                <div className="form-grid">
-                  <label>优先检查月份<input className="search" type="number" min={1} max={12} value={draft.preferredInspectionMonth ?? ""} onChange={(event) => updateDraft({ preferredInspectionMonth: event.target.value === "" ? null : Number(event.target.value) })} /></label>
-                  <label>不可排月份<input className="search" value={(draft.unavailableMonths ?? []).join(",")} onChange={(event) => updateDraft({ unavailableMonths: parseNumberList(event.target.value) })} /></label>
-                </div>
-                <div className="check-chip-grid">
-                  {offsiteChannelOptions.map((channel) => {
-                    const selected = draft.offsiteInfoChannels?.includes(channel) ?? false;
-                    return (
-                      <label className="check-line compact" key={channel}>
-                        <input type="checkbox" checked={selected} onChange={(event) => {
-                          const current = draft.offsiteInfoChannels ?? [];
-                          updateDraft({ offsiteInfoChannels: event.target.checked ? [...current, channel] : current.filter((item) => item !== channel) });
-                        }} />
-                        {channel}
-                      </label>
-                    );
-                  })}
-                </div>
-              </details>
-            </div>
-          </div>
-        </section>
-      ) : null}
-      */}
     </div>
   );
 }
-
-/*
-  return (
-    <div className="stack">
-      <div className="audit-grid compact-grid">
-        {stats.map(([label, value, tone, filter]) => (
-          <MetricAction
-            active={todoFilter === filter}
-            className="metric"
-            key={label}
-            label={label}
-            onClick={() => setTodoFilter(filter)}
-            title={filter === "all" ? "显示全部项目" : `只看${label}的项目`}
-            tone={tone as "" | "good" | "bad" | "warn"}
-            value={value}
-          />
-        ))}
-      </div>
-      <section className="panel">
-        <div className="section-title">
-          <div>
-            <h2>制度字段准备</h2>
-            <span>按《授信后检查管理实施细则》校验检查对象、入池免检、频次依据和责任主体</span>
-          </div>
-          <ListFilter size={18} color="#0f7578" />
-        </div>
-        <div className="detail-grid">
-          <div><span>第二章职责字段</span><strong>{projects.length - missingResponsibilityProjects.length} / {projects.length}</strong></div>
-          <div><span>第三章入池字段</span><strong>{inScopeProjects.length} 入池 / {exemptedProjects.length} 免检</strong></div>
-          <div><span>第三章频次字段</span><strong>{ruleDecisionProjects.length ? `${ruleDecisionProjects.length} 个待确认` : "已具备"}</strong></div>
-          <div><span>预警处理方案</span><strong>{warningPlanProjects.length ? `${warningPlanProjects.length} 个待补` : "无待补"}</strong></div>
-        </div>
-        <div className="policy-check-grid">
-          <div className="policy-check-card">
-            <span>第二章 · 职责与分工</span>
-            <strong>主责部门、配合部门、报告填写和整改跟进必须能定位责任主体。</strong>
-            <p>当前重点补齐项目主责口径和维护人映射。</p>
-          </div>
-          <div className="policy-check-card">
-            <span>第三章 · 第八至十条</span>
-            <strong>计划按自然年度/半年度制定，只针对一般风险业务。</strong>
-            <p>低风险、当年结清、当年新增短期限会先进入免检判断。</p>
-          </div>
-          <div className="policy-check-card">
-            <span>第三章 · 第十一至十四条</span>
-            <strong>现场/非现场频次由客户类型、风险分类、行业和敞口共同决定。</strong>
-            <p>待资产部明确的口径会进入规则维护待处理。</p>
-          </div>
-        </div>
-        <IssueList issues={tagCoverage.missingFields.filter((issue) => issue.scope === "project").map((issue) => ({
-          id: issue.id,
-          scope: issue.scope === "schedule" ? "rule" : issue.scope,
-          severity: issue.severity,
-          title: issue.title,
-          message: issue.message,
-          field: issue.field,
-          recordId: issue.recordId,
-          suggestedAction: issue.suggestedAction
-        }))} emptyText="项目标签和关键字段已覆盖当前规则" />
-      </section>
-      <div className="split-grid">
-        <section className="panel">
-          <div className="section-title">
-            <div>
-              <h2>年度项目来源</h2>
-              <span>来自年度项目样表</span>
-            </div>
-            <GateBadge gate={planning.readiness[0]!} />
-          </div>
-          <div className="detail-grid">
-            <div>
-              <span>来源</span>
-              <strong>2026 样表</strong>
-            </div>
-            <div>
-              <span>导入时间</span>
-              <strong>{planning.projectBatch.importedAt.slice(0, 10)}</strong>
-            </div>
-            <div>
-              <span>项目池状态</span>
-              <strong>{planning.activeSnapshotId ? "已确认冻结" : "待确认冻结"}</strong>
-            </div>
-            <div>
-              <span>样表检查次数</span>
-              <strong>现场 {planning.projectBatch.regressionBaseline.onsiteExpectedTotal} / 非现场 {planning.projectBatch.regressionBaseline.offsiteExpectedTotal}</strong>
-            </div>
-          </div>
-        </section>
-        <section className="panel">
-          <div className="section-title">
-            <div>
-              <h2>数据质量</h2>
-              <span>阻断项必须先修正</span>
-            </div>
-            <AlertTriangle size={18} color="#b7791f" />
-          </div>
-          <IssueList issues={issues} emptyText="项目字段已通过冻结校验" />
-        </section>
-      </div>
-
-      <section className="panel">
-        <div className="section-title">
-          <div>
-            <h2>项目维护台</h2>
-            <span>可编辑字段与标签同步，保存后需重新冻结年度项目池</span>
-          </div>
-          <div className="inline-actions">
-            <button className="button" onClick={addProject}>
-              <FileSpreadsheet size={15} />
-              新增项目
-            </button>
-            <button className="button primary" onClick={freezeProjects}>
-              <ShieldCheck size={15} />
-              冻结快照
-            </button>
-          </div>
-        </div>
-        <div className="filters">
-          <label>
-            <Search size={14} />
-          </label>
-          <input className="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="搜索项目编号、名称或集团" />
-          <select className="select" value={tagFilter} onChange={(event) => setTagFilter(event.target.value)}>
-            <option value="all">全部标签</option>
-            {tags.map((tag) => (
-              <option value={tag.id} key={tag.id}>{tag.name}</option>
-            ))}
-          </select>
-          <select className="select" value={bulkTagId} onChange={(event) => setBulkTagId(event.target.value)}>
-            <option value="">批量选择标签</option>
-            {tags.map((tag) => (
-              <option value={tag.id} key={tag.id}>{tag.name}</option>
-            ))}
-          </select>
-          <button className="button" disabled={!bulkTagId || !selectedIds.length} onClick={() => applyBulkTag("add")}>批量添加</button>
-          <button className="button" disabled={!bulkTagId || !selectedIds.length} onClick={() => applyBulkTag("remove")}>批量移除</button>
-        </div>
-        <div className="table-wrap">
-          <table>
-            <thead>
-              <tr>
-                <th>选择</th>
-                <th>客户 / 融资项目</th>
-                <th>检查对象</th>
-                <th>入池状态</th>
-                <th>频次依据</th>
-                <th>主责/维护</th>
-                <th>待补事项</th>
-                <th>操作</th>
-              </tr>
-            </thead>
-            <tbody>
-              {rows.map((project) => {
-                const pendingItems = projectPendingItems(project);
-                return (
-                  <tr key={project.id}>
-                    <td className="check-cell">
-                      <input
-                        type="checkbox"
-                        checked={selectedIds.includes(project.id)}
-                        onChange={(event) =>
-                          setSelectedIds((current) => event.target.checked ? [...current, project.id] : current.filter((id) => id !== project.id))
-                        }
-                      />
-                    </td>
-                    <td>
-                      <div className="project-name">{project.customerName ?? project.name}</div>
-                      {project.projectName ? <div className="muted">{project.projectName}</div> : null}
-                      <div className="muted">{project.groupName ?? `项目编号 ${project.id}`}</div>
-                      {customerFinancingNote(customerIndex, project)}
-                    </td>
-                    <td>
-                      <div className="project-name">{labelMaps.partyType[project.partyType]}</div>
-                      <div className="muted">{labelMaps.customerType[project.customerType]} · {labelMaps.bizType[project.bizType]}</div>
-                    </td>
-                    <td>
-                      <span className={projectIsExempted(project) ? "chip" : "chip success-chip"}>{projectIsExempted(project) ? "免检" : "纳入计划"}</span>
-                      <div className="muted">{project.exposureBalance > 0 ? "一般风险业务" : "低风险业务"}</div>
-                    </td>
-                    <td>
-                      <div className="project-name">{projectFrequencyBasis(project)}</div>
-                      <div className="muted">{labelMaps.riskGrade[project.riskGrade]} · {(project.exposureBalance / 100_000_000).toFixed(2)} 亿</div>
-                    </td>
-                    <td>
-                      <div className="project-name">{labelMaps.primaryResponsibleDept[project.primaryResponsibleDept ?? "joint"]}</div>
-                      <div className="muted">现场 {project.onsiteMaintainerName ?? "待维护"} / 非现场 {project.offsiteMaintainerName ?? "待维护"}</div>
-                    </td>
-                    <td>
-                      <div className="chips">
-                        {pendingItems.length ? pendingItems.slice(0, 4).map((item) => (
-                          <span className="chip danger-chip" key={item}>{item}</span>
-                        )) : <span className="muted">-</span>}
-                      </div>
-                    </td>
-                    <td><button className="button" onClick={() => setDraft(project)}>编辑</button></td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
-      </section>
-
-      {draft ? (
-        <section className="panel legacy-inline-editor-panel">
-          <div className="section-title">
-            <div>
-              <h2>编辑项目</h2>
-              <span>项目编号 {draft.id}｜选择标签会同步项目字段</span>
-            </div>
-            <div className="inline-actions">
-              <button className="button primary" onClick={saveDraft}>保存</button>
-              <button className="button" onClick={() => setDraft(null)}>取消</button>
-            </div>
-          </div>
-          <div className="editor-grid">
-            <div className="policy-editor-stack">
-              <div className="policy-editor-section">
-                <div className="policy-editor-heading"><span>第一章/第三章</span><strong>基础识别与检查对象</strong></div>
-                <div className="form-grid">
-                  <label>项目名称<input className="search" value={draft.name} onChange={(event) => updateDraft({ name: event.target.value })} /></label>
-                  <label>业务部门<input className="search" value={draft.dept} onChange={(event) => updateDraft({ dept: event.target.value })} /></label>
-                  <label>归属集团编号<input className="search" value={draft.groupId ?? ""} onChange={(event) => updateDraft({ groupId: event.target.value || null })} /></label>
-                  <label>归属集团名称<input className="search" value={draft.groupName ?? ""} onChange={(event) => updateDraft({ groupName: event.target.value || null })} /></label>
-                  <label>检查对象<select className="select" value={draft.partyType} onChange={(event) => updateDraft({ partyType: event.target.value as Project["partyType"] })}>{Object.entries(labelMaps.partyType).map(([value, label]) => <option value={value} key={value}>{label}</option>)}</select></label>
-                  <label>业务类型<select className="select" value={draft.bizType} onChange={(event) => updateDraft({ bizType: event.target.value as Project["bizType"] })}>{Object.entries(labelMaps.bizType).map(([value, label]) => <option value={value} key={value}>{label}</option>)}</select></label>
-                </div>
-              </div>
-              <div className="policy-editor-section">
-                <div className="policy-editor-heading"><span>第三章第八至十条</span><strong>入池与免检判断</strong></div>
-                <div className="form-grid">
-                  <label>客户类型<select className="select" value={draft.customerType} onChange={(event) => updateDraft({ customerType: event.target.value as Project["customerType"] })}>{Object.entries(labelMaps.customerType).map(([value, label]) => <option value={value} key={value}>{label}</option>)}</select></label>
-                  <label>风险敞口<input className="search" type="number" value={draft.exposureBalance} onChange={(event) => updateDraft({ exposureBalance: Number(event.target.value) })} /></label>
-                  <label>授信开始<input className="search" type="date" value={draft.creditStart} onChange={(event) => updateDraft({ creditStart: event.target.value })} /></label>
-                  <label>授信结束<input className="search" type="date" value={draft.creditEnd} onChange={(event) => updateDraft({ creditEnd: event.target.value })} /></label>
-                  <label className="check-line"><input type="checkbox" checked={draft.isSettledThisYear} onChange={(event) => updateDraft({ isSettledThisYear: event.target.checked })} />当年结清</label>
-                  <label className="check-line"><input type="checkbox" checked={draft.isNewWithin1y} onChange={(event) => updateDraft({ isNewWithin1y: event.target.checked })} />当年新增且期限不超过1年</label>
-                  <label className="check-line"><input type="checkbox" checked={draft.companySpecialRequirement ?? false} onChange={(event) => updateDraft({ companySpecialRequirement: event.target.checked })} />公司特殊要求</label>
-                </div>
-              </div>
-              <div className="policy-editor-section">
-                <div className="policy-editor-heading"><span>第三章第十一至十四条</span><strong>频次、专项与批复要求</strong></div>
-                <div className="form-grid">
-                  <label>风险分类<select className="select" value={draft.riskGrade} onChange={(event) => updateDraft({ riskGrade: event.target.value as Project["riskGrade"], isNpl: ["substandard", "doubtful", "loss"].includes(event.target.value) })}>{Object.entries(labelMaps.riskGrade).map(([value, label]) => <option value={value} key={value}>{label}</option>)}</select></label>
-                  <label className="check-line"><input type="checkbox" checked={draft.isOverdue ?? false} onChange={(event) => updateDraft({ isOverdue: event.target.checked })} />是否逾期</label>
-                  <label>行业<select className="select" value={draft.industry} onChange={(event) => updateDraft({ industry: event.target.value as Project["industry"] })}>{Object.entries(labelMaps.industry).map(([value, label]) => <option value={value} key={value}>{label}</option>)}</select></label>
-                  <label>医院类型<select className="select" value={draft.hospitalType ?? ""} onChange={(event) => updateDraft({ hospitalType: event.target.value ? event.target.value as Project["hospitalType"] : null })}><option value="">非医院/待维护</option><option value="public_hospital">公立医院</option><option value="private_hospital">民营医院</option></select></label>
-                  <label>初始敞口<input className="search" type="number" value={draft.exposureInit} onChange={(event) => updateDraft({ exposureInit: Number(event.target.value) })} /></label>
-                  <label>项目中期<input className="search" type="date" value={draft.termHalf ?? ""} onChange={(event) => updateDraft({ termHalf: event.target.value || null })} /></label>
-                  <label>集团旗下存量客户数<input className="search" type="number" value={draft.memberCount ?? ""} onChange={(event) => updateDraft({ memberCount: event.target.value === "" ? null : Number(event.target.value) })} /></label>
-                  <label>担保人/母公司旗下存量客户数<input className="search" type="number" value={draft.relatedPartyStockCount ?? ""} onChange={(event) => updateDraft({ relatedPartyStockCount: event.target.value === "" ? null : Number(event.target.value) })} /></label>
-                  <label className="check-line"><input type="checkbox" checked={draft.isWarning} onChange={(event) => updateDraft({ isWarning: event.target.checked })} />预警信号</label>
-                  <label>预警处理方案<input className="search" value={draft.warningPlan ?? ""} onChange={(event) => updateDraft({ warningPlan: event.target.value || null })} /></label>
-                  <label className="wide-field">批复/决议授信后管理要求<textarea value={draft.approvalRequirement ?? ""} onChange={(event) => updateDraft({ approvalRequirement: event.target.value || null })} /></label>
-                </div>
-              </div>
-              <div className="policy-editor-section">
-                <div className="policy-editor-heading"><span>第二章职责与分工</span><strong>责任主体与执行人</strong></div>
-                <div className="form-grid">
-                  <label>主责口径<select className="select" value={draft.primaryResponsibleDept ?? "joint"} onChange={(event) => updateDraft({ primaryResponsibleDept: event.target.value as Project["primaryResponsibleDept"] })}>{projectResponsibilityOptions.map((option) => <option value={option.value} key={option.value}>{option.label}</option>)}</select></label>
-                  <label>配合部门<input className="search" value={draft.assistingDept ?? ""} onChange={(event) => updateDraft({ assistingDept: event.target.value || null })} /></label>
-                  <label>现场维护人<select className="select" value={draft.onsiteMaintainerId ?? ""} onChange={(event) => {
-                    const person = people.find((item) => item.id === event.target.value);
-                    updateDraft({ onsiteMaintainerId: event.target.value || null, onsiteMaintainerName: person?.name ?? null });
-                  }}><option value="">待维护</option>{people.map((person) => <option value={person.id} key={person.id}>{person.name}</option>)}</select></label>
-                  <label>非现场维护人<select className="select" value={draft.offsiteMaintainerId ?? ""} onChange={(event) => {
-                    const person = people.find((item) => item.id === event.target.value);
-                    updateDraft({ offsiteMaintainerId: event.target.value || null, offsiteMaintainerName: person?.name ?? null });
-                  }}><option value="">待维护</option>{people.map((person) => <option value={person.id} key={person.id}>{person.name}</option>)}</select></label>
-                  <label>报告填写责任人<input className="search" value={draft.reportOwnerName ?? ""} onChange={(event) => updateDraft({ reportOwnerName: event.target.value || null })} /></label>
-                  <label>整改跟进责任人<input className="search" value={draft.rectificationOwnerName ?? ""} onChange={(event) => updateDraft({ rectificationOwnerName: event.target.value || null })} /></label>
-                </div>
-              </div>
-              <div className="policy-editor-section">
-                <div className="policy-editor-heading"><span>排期约束</span><strong>计划时间与非现场渠道</strong></div>
-                <div className="form-grid">
-                  <label>优先检查月份<input className="search" type="number" min={1} max={12} value={draft.preferredInspectionMonth ?? ""} onChange={(event) => updateDraft({ preferredInspectionMonth: event.target.value === "" ? null : Number(event.target.value) })} /></label>
-                  <label>不可排月份<input className="search" value={(draft.unavailableMonths ?? []).join(",")} onChange={(event) => updateDraft({ unavailableMonths: parseNumberList(event.target.value) })} /></label>
-                  <label>现场基线<input className="search" type="number" value={draft.expectedOnsiteCount ?? 0} onChange={(event) => updateDraft({ expectedOnsiteCount: Number(event.target.value) })} /></label>
-                  <label>非现场基线<input className="search" type="number" value={draft.expectedOffsiteCount ?? 0} onChange={(event) => updateDraft({ expectedOffsiteCount: Number(event.target.value) })} /></label>
-                </div>
-                <div className="check-chip-grid">
-                  {offsiteChannelOptions.map((channel) => {
-                    const selected = draft.offsiteInfoChannels?.includes(channel) ?? false;
-                    return (
-                      <label className="check-line compact" key={channel}>
-                        <input type="checkbox" checked={selected} onChange={(event) => {
-                          const current = draft.offsiteInfoChannels ?? [];
-                          updateDraft({ offsiteInfoChannels: event.target.checked ? [...current, channel] : current.filter((item) => item !== channel) });
-                        }} />
-                        {channel}
-                      </label>
-                    );
-                  })}
-                </div>
-              </div>
-            </div>
-            <div>
-              <h3 className="editor-subtitle">项目标签</h3>
-              {Object.entries(tagNamesByCategory(draft.tagIds ?? [], tagLibrary)).map(([group, names]) => (
-                <div className="tag-field-group" key={group}>
-                  <span>{group}</span>
-                  <div className="chips">{names.map((name) => <span className="chip" key={name}>{name}</span>)}</div>
-                </div>
-              ))}
-              <TagSelector scope="project" tagLibrary={tagLibrary} selected={draft.tagIds ?? []} onChange={updateDraftTags} />
-            </div>
-          </div>
-        </section>
-      ) : null}
-
-      <section className="panel">
-        <div className="section-title">
-          <div>
-            <h2>年度差异确认</h2>
-            <span>后续年度基于上一快照增量维护</span>
-          </div>
-          <FileDiff size={18} color="#0f7578" />
-        </div>
-        <div className="table-wrap">
-          <table>
-            <thead>
-              <tr>
-                <th>项目</th>
-                <th>变化</th>
-                <th>业务字段</th>
-                <th>原值</th>
-                <th>新值</th>
-                <th>状态</th>
-              </tr>
-            </thead>
-            <tbody>
-              {planning.projectChangeSet.items.map((item) => (
-                <tr key={item.id}>
-                  <td>
-                    <div className="project-name">{item.projectName}</div>
-                    <div className="muted">{item.projectId}</div>
-                  </td>
-                  <td>{projectChangeTypeLabel(item.type)}</td>
-                  <td>{businessFieldLabel(item.field)}</td>
-                  <td>{item.before ?? "无"}</td>
-                  <td>{item.after ?? "已纳入年度池"}</td>
-                  <td><span className="chip">{projectChangeStatusLabel(item.status)}</span></td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      </section>
-
-      <section className="panel">
-        <div className="section-title">
-          <div>
-            <h2>项目主数据样例</h2>
-            <span>当前页面展示代表性项目，年度池总量以导入批次为准</span>
-          </div>
-          <Search size={18} color="#0f7578" />
-        </div>
-        <div className="table-wrap">
-          <table>
-            <thead>
-              <tr>
-                <th>项目</th>
-                <th>客户类型</th>
-                <th>行业</th>
-                <th>敞口</th>
-                <th>维护人</th>
-                <th>检查基线</th>
-              </tr>
-            </thead>
-            <tbody>
-              {projects.slice(0, 12).map((project) => (
-                <tr key={project.id}>
-                  <td>
-                    <div className="project-name">{project.name}</div>
-                    <div className="muted">{project.groupName ?? `项目编号 ${project.id}`}</div>
-                  </td>
-                  <td>{labelMaps.customerType[project.customerType]}</td>
-                  <td>{labelMaps.industry[project.industry]}</td>
-                  <td>{(project.exposureBalance / 100_000_000).toFixed(2)} 亿</td>
-                  <td>{project.onsiteMaintainerName ?? "待维护"}</td>
-                  <td>现场 {project.expectedOnsiteCount ?? 0} / 非现场 {project.expectedOffsiteCount ?? 0}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      </section>
-    </div>
-  );
-}
-*/
