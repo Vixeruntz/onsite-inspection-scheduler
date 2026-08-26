@@ -763,10 +763,20 @@ export function ProjectInputView({
                   <h3>能源环保字段待确认</h3>
                   <span>并网情况、账户监管、近三年还款正常会影响 R5 是否免现场检查。</span>
                 </div>
-                <button className="button primary" type="button" disabled={!energyPendingProjects.length} onClick={() => openEnergyWorkbench("any")}>
-                  <Check size={15} />
-                  批量确认能源豁免条件
-                </button>
+                <div className="inline-actions">
+                  {/* 这五项事实多半要向客户经理或电站方逐个去问，不可能坐在这个页面上填完。
+                      先导出一张表拿去线下收集，收齐了再回来批量录入。
+                      导出放在这张卡上而不是工作台里：工作台在没有待确认项时打不开，
+                      而这张表恰恰是「还没开始收集」时最需要的东西。 */}
+                  <a className="button" href="/api/export?kind=energy-exemption&scope=all" download>
+                    <Download size={15} />
+                    导出补录表
+                  </a>
+                  <button className="button primary" type="button" disabled={!energyPendingProjects.length} onClick={() => openEnergyWorkbench("any")}>
+                    <Check size={15} />
+                    批量确认能源豁免条件
+                  </button>
+                </div>
               </div>
               <div className="energy-metric-grid">
                 {([
@@ -817,15 +827,7 @@ export function ProjectInputView({
               <h2>能源豁免条件批量确认工作台</h2>
               <span>本次仅确认项目事实字段，不直接人工改写检查频次；系统将按 R5 重新判断是否免现场。</span>
             </div>
-            <div className="inline-actions">
-              {/* 这五项事实多半要向客户经理或电站方逐个问，不可能坐在这个页面上填完。
-                  先导出一张表拿去线下收集，收齐了再回到这里按表批量录入。 */}
-              <a className="button" href="/api/export?kind=energy-exemption" download>
-                <Download size={15} />
-                导出补录表
-              </a>
-              <button className="button" type="button" onClick={() => setIsEnergyWorkbenchOpen(false)}>收起</button>
-            </div>
+            <button className="button" type="button" onClick={() => setIsEnergyWorkbenchOpen(false)}>收起</button>
           </div>
           <div className="energy-filter-row">
             {(Object.keys(energyFilterLabels) as EnergyMissingFilter[]).map((filter) => (

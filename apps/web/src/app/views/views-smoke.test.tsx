@@ -48,6 +48,10 @@ describe("主视图渲染冒烟", () => {
     // 页面上有「冻结项目池」这个动作，看不到冻的是什么变化、有没有阻断问题就等于闭眼签字。
     expect(html).toContain("年度差异确认");
     expect(html).toContain("数据质量");
+    // 补录表入口必须在「能源环保字段待确认」卡片上，而不是工作台里——
+    // 工作台在没有待确认项时打不开，那时这个入口就跟着一起消失了。
+    expect(html).toContain("导出补录表");
+    expect(html).toContain("kind=energy-exemption");
   });
 
   it("排期方案页", () => {

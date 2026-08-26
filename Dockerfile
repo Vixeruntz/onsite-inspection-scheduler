@@ -2,7 +2,10 @@ FROM node:22-alpine AS deps
 
 WORKDIR /app
 
-ARG NPM_REGISTRY=https://registry.npmmirror.com
+# 默认走官方源。原先默认 registry.npmmirror.com，镜像同步有滞后：
+# 2026-08-26 依赖升级后 wrangler 4.126.0 在镜像上还是 404，构建直接挂掉。
+# 在国内网络下构建时用 --build-arg NPM_REGISTRY=https://registry.npmmirror.com 换回镜像源。
+ARG NPM_REGISTRY=https://registry.npmjs.org
 RUN npm config set registry ${NPM_REGISTRY}
 
 COPY package.json package-lock.json pnpm-workspace.yaml tsconfig.json tsconfig.base.json ./
