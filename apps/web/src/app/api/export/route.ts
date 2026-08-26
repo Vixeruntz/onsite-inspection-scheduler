@@ -1,4 +1,4 @@
-import { runToWorkbook, workbookToBuffer } from "@inspection/scheduler";
+import { energyExemptionWorkbook, runToWorkbook, workbookToBuffer } from "@inspection/scheduler";
 import type { Project, SchedulingRun } from "@inspection/domain";
 import { type RouteDefinition } from "../../../../../api/src/routes.js";
 import { authorizeRequest } from "../../request-access.js";
@@ -40,10 +40,10 @@ const formatTimestamp = (date = new Date()) => {
   ].join("");
 };
 
-const dispositionFor = (filename: string) => {
-  const fallback = "inspection-schedule-report.xlsx";
-  return `attachment; filename="${fallback}"; filename*=UTF-8''${encodeURIComponent(filename)}`;
-};
+// filename* 才是真正的中文名；filename 是给不认 RFC 5987 的老客户端看的 ASCII 兜底，
+// 所以两份内容不同的工作簿必须给不同的兜底名，否则下载下来分不清哪个是哪个。
+const dispositionFor = (filename: string, asciiFallback: string) =>
+  `attachment; filename="${asciiFallback}"; filename*=UTF-8''${encodeURIComponent(filename)}`;
 
 const pickRun = (workspace: WorkspaceExportSummary, requestedRunId: string | null) => {
   const candidates = [workspace.publishCandidateRun, workspace.currentRun, workspace.asset7Run, ...(workspace.officialRuns ?? [])].filter(Boolean) as SchedulingRun[];
@@ -63,7 +63,31 @@ export const GET = async (request: Request) => {
     return jsonError("后台数据不可用，无法导出当前方案", 503);
   }
 
-  const requestedRunId = new URL(request.url).searchParams.get("runId");
+  const params = new URL(request.url).searchParams;
+
+  // 能源豁免补录表走同一条路由：都是「把工作簿发给浏览器」，鉴权、错误口径、
+  // 文件名编码全都一样，另开一条路由只是多一份要同步维护的东西。
+  if (params.get("kind") === "energy-exemption") {
+    try {
+      const sheets = energyExemptionWorkbook(workspace.projects, {
+        referenceYear: workspace.currentRun.planPeriod.year,
+        includeSettled: params.get("scope") === "all"
+      });
+      const buffer = await workbookToBuffer(sheets);
+      const filename = `能源豁免条件补录表-${workspace.currentRun.planPeriod.year}-${formatTimestamp()}.xlsx`;
+      return new Response(new Uint8Array(buffer), {
+        headers: {
+          "Cache-Control": "no-store",
+          "Content-Type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+          "Content-Disposition": dispositionFor(filename, "energy-exemption-form.xlsx")
+        }
+      });
+    } catch {
+      return jsonError("补录表生成失败，请稍后重试", 500);
+    }
+  }
+
+  const requestedRunId = params.get("runId");
   const run = pickRun(workspace, requestedRunId);
   if (!run) return jsonError("当前页面方案已变化，请刷新后重新导出", 409);
 
@@ -74,7 +98,7 @@ export const GET = async (request: Request) => {
       headers: {
         "Cache-Control": "no-store",
         "Content-Type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        "Content-Disposition": dispositionFor(filename)
+        "Content-Disposition": dispositionFor(filename, "inspection-schedule-report.xlsx")
       }
     });
   } catch {

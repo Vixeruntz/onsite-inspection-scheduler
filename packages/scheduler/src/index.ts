@@ -7,6 +7,7 @@ export * from "./customers.js";
 export * from "./calendar.js";
 export * from "./decision-explanations.js";
 export * from "./diff.js";
+export * from "./energy-exemption-sheet.js";
 export * from "./exporter.js";
 export * from "./fifty-project-data.js";
 export * from "./importer.js";

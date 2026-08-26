@@ -3,7 +3,7 @@ import { once } from "node:events";
 import { existsSync } from "node:fs";
 import net from "node:net";
 import { setTimeout as delay } from "node:timers/promises";
-import { generateRun, importProjectsFromXlsx } from "@inspection/scheduler";
+import { generateRun, importProjectsFromXlsx, readWorkbookSheets } from "@inspection/scheduler";
 import { resolveSampleWorkbook, sampleWorkbookCandidates } from "./sample-workbook.js";
 
 type RuntimeCheck = {
@@ -142,6 +142,25 @@ const run = async () => {
         exportResponse.headers.get("content-type")?.includes("spreadsheetml.sheet") === true &&
         exportBytes.byteLength > 1_000,
       detail: `${exportResponse.status} ${exportResponse.headers.get("content-type") ?? ""} ${exportBytes.byteLength} bytes`
+    });
+
+    // 能源豁免补录表走同一条 /api/export，靠 kind 区分。这里连内容一起验：
+    // 只回 200 说明不了什么，工作簿里必须真有「能源豁免补录」和「填表说明」两张表，
+    // 而且 ASCII 兜底文件名要和排期报告区分开，否则老客户端下载下来分不清。
+    const energyExportResponse = await fetchWithRetry(`http://127.0.0.1:${webPort}/api/export?kind=energy-exemption&scope=all`);
+    const energyExportBytes = new Uint8Array(await energyExportResponse.arrayBuffer());
+    const energySheets = energyExportResponse.ok ? await readWorkbookSheets(energyExportBytes) : {};
+    const energyRows = energySheets["能源豁免补录"] ?? [];
+    const disposition = energyExportResponse.headers.get("content-disposition") ?? "";
+    checks.push({
+      name: "web-export-energy-exemption",
+      ok:
+        energyExportResponse.status === 200 &&
+        disposition.includes("energy-exemption-form.xlsx") &&
+        Boolean(energySheets["填表说明"]) &&
+        energyRows.length > 0 &&
+        energyRows.every((row) => typeof row["还差什么"] === "string" && String(row["还差什么"]).length > 0),
+      detail: `${energyExportResponse.status} ${energyExportBytes.byteLength} bytes, 补录 ${energyRows.length} 行, 说明表=${Boolean(energySheets["填表说明"])}`
     });
 
     const apiWorkspace = await fetchWithRetry(`http://127.0.0.1:${apiPort}/workspace`);

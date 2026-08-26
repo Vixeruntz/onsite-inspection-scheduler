@@ -9,7 +9,7 @@
 
 import { labelMaps, type IssueBoard, type Person, type PlanningYearWorkspace, type Project, type PublishIssue, type SchedulingRun, type TagCoverageSummary, type TagDefinition } from "@inspection/domain";
 import { buildCustomerIndex, energyExemptionFields, needsEnergyExemptionReview, satisfiesEnergyExemption, syncProjectTags } from "@inspection/scheduler";
-import { AlertTriangle, Check, FileDiff, FileSpreadsheet, ListFilter, Search, ShieldCheck, Trash2, X } from "lucide-react";
+import { AlertTriangle, Check, Download, FileDiff, FileSpreadsheet, ListFilter, Search, ShieldCheck, Trash2, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { projectStatus, statusLabel } from "../../lib/demo";
 import { businessFieldLabel, projectChangeStatusLabel, projectChangeTypeLabel } from "../labels";
@@ -823,7 +823,15 @@ export function ProjectInputView({
               <h2>能源豁免条件批量确认工作台</h2>
               <span>本次仅确认项目事实字段，不直接人工改写检查频次；系统将按 R5 重新判断是否免现场。</span>
             </div>
-            <button className="button" type="button" onClick={() => setIsEnergyWorkbenchOpen(false)}>收起</button>
+            <div className="inline-actions">
+              {/* 这五项事实多半要向客户经理或电站方逐个问，不可能坐在这个页面上填完。
+                  先导出一张表拿去线下收集，收齐了再回到这里按表批量录入。 */}
+              <a className="button" href="/api/export?kind=energy-exemption" download>
+                <Download size={15} />
+                导出补录表
+              </a>
+              <button className="button" type="button" onClick={() => setIsEnergyWorkbenchOpen(false)}>收起</button>
+            </div>
           </div>
           <div className="energy-filter-row">
             {(Object.keys(energyFilterLabels) as EnergyMissingFilter[]).map((filter) => (
