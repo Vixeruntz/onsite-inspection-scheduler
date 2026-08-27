@@ -241,7 +241,8 @@ describe("WorkspaceService plan cycle generation", () => {
     const q1 = service.generateForPlanningYear(2026, "asset7", "official", "q1_new");
     expect(q1.planCycle).toBe("q1_new");
     expect(new Set(q1.decisionLogs.map((log) => log.projectId))).toEqual(new Set(["T03", "T50"]));
-    expect(q1.reviewStatus).toBe("needs_review");
+    // 生成正式排期即发布，官方方案一出来就是已确认的
+    expect(q1.reviewStatus).toBe("reviewed");
 
     const h1AfterQ1 = service.generateForPlanningYear(2026, "asset7", "official", "h1_new");
     expect(h1AfterQ1.planCycle).toBe("h1_new");

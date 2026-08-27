@@ -251,7 +251,6 @@ export const workspaceRoutes: RouteDefinition[] = [
       return r.service.generate(input.assigneePoolMode, input.runType, input.planCycle);
     }
   },
-  { method: "POST", path: "runs/:id/publish", handler: (r) => r.service.publishRun(param(r, "id")) },
   { method: "POST", path: "runs/:id/archive", handler: (r) => r.service.archiveRun(param(r, "id")) },
   {
     method: "POST",

@@ -38,7 +38,7 @@ const publishOfficialRun = (service: WorkspaceService) => {
       reason: "回归测试：指定开始日期"
     });
   }
-  service.publishRun(run.id);
+  // 不再有单独的 publish 步骤：生成正式排期即发布，方案生成时就是 published。
   return service.summary().currentRun;
 };
 

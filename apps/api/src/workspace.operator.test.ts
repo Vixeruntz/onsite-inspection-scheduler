@@ -45,7 +45,8 @@ describe("操作人标识", () => {
     const overrides = after.decisionLogs.filter((log) => log.override);
     expect(overrides.at(-1)!.override!.operator).toBe("张审计");
 
-    const published = service.publishRun(run.id);
-    expect(published.reviewedBy).toBe("张审计");
+    // 生成正式排期就是发布动作本身，所以定为正式的人应当当场记下来。
+    expect(run.status).toBe("published");
+    expect(run.reviewedBy).toBe("张审计");
   });
 });

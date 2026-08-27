@@ -56,7 +56,6 @@ import {
   latestRunEndDate,
   adjustProjectTaskCount,
   overrideDecision,
-  publish,
   isResolvedRuleDraft,
   normalizePendingDecisionId,
   syncPersonTags,
@@ -1393,7 +1392,17 @@ export class WorkspaceService {
       }
     );
     this.runs.set(run.id, run);
-    if (runType === "official") this.workspace.currentRun = run;
+    if (runType === "official") {
+      this.workspace.currentRun = run;
+      // 生成正式排期即以它为准，丢掉此前累积的自动候选。
+      // 不丢的话，正式方案一生成就会立刻显示「候选与已发布不一致」——
+      // 这段清理原先在 publish() 里，删掉那条路径时必须跟过来。
+      if (this.autoCandidateRunId && this.autoCandidateRunId !== run.id) {
+        if (this.ruleValidationRun?.id === this.autoCandidateRunId) this.ruleValidationRun = null;
+        this.runs.delete(this.autoCandidateRunId);
+      }
+      this.autoCandidateRunId = null;
+    }
     if (runType === "what_if" && mode === "asset7") this.workspace.asset7Run = run;
     this.rebuildPlanning();
     return run;
@@ -1402,22 +1411,6 @@ export class WorkspaceService {
   generateForPlanningYear(year = 2026, mode: AssigneePoolMode = "sampleMaintainers", runType: "official" | "what_if" = "official", planCycle: PlanCycle = "annual") {
     this.planningYear(year);
     return this.generate(mode, runType, planCycle);
-  }
-
-  publishRun(id: string) {
-    const run = this.requireRun(id);
-    const published = publish(run, this.operator);
-    this.runs.set(id, published);
-    this.workspace.currentRun = published;
-    // 发布即以已发布方案为准：丢弃在此之前累积的自动候选，
-    // 否则刚发布就会立刻显示「候选与已发布不一致」的提示。
-    if (this.autoCandidateRunId) {
-      if (this.ruleValidationRun?.id === this.autoCandidateRunId) this.ruleValidationRun = null;
-      this.runs.delete(this.autoCandidateRunId);
-      this.autoCandidateRunId = null;
-    }
-    this.rebuildPlanning();
-    return published;
   }
 
   // ── 法定节假日 ──────────────────────────────────────────────────────

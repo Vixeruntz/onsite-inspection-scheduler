@@ -4095,6 +4095,36 @@ details.decision-item:not([open]) {
   看着像开关、其实点不动，业务因此找不到确认在哪。现在是两个真按钮。
 */
 /*
+  「可生成正式计划」是状态，不是动作——真正的动作是那三颗「生成…计划」按钮。
+  画成状态而不是按钮，是因为此前它长得像按钮却没有 onClick，用户会一直点它。
+*/
+.release-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+  padding: 0 11px;
+  border-radius: 7px;
+  border: 1px dashed var(--border);
+  background: #f7f8fa;
+  color: var(--muted);
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+.release-state.primary {
+  border-color: #b9e1cb;
+  background: #f2faf5;
+  color: #1f7a4d;
+}
+
+.release-state.warn {
+  border-color: #f0dcae;
+  background: #fdf8ec;
+  color: #8a6516;
+}
+
+/*
   时间冲突的处理区。冲突此前在界面上完全没有位置——run.conflicts 全前端只被
   引用过一次，业务只看得到首页一个数字，找不到是哪两个任务撞了、更没法处理。
 */

@@ -23,7 +23,6 @@ import {
   isRunLocked,
   latestRunEndDate,
   overrideDecision,
-  publish,
   rescheduleTask
 } from "./scheduler.js";
 import { businessRuleByTechnicalId, evidenceForRule } from "./business-rules.js";
@@ -321,10 +320,10 @@ describe("scheduler pipeline", () => {
     // 3 项现场待人工 + 2 项非现场待人工（内部客户和协同A的非现场由部门确认）
     expect(run.audit.pendingManual).toBe(5);
     expect(run.audit.publishable).toBe(true);
-    const published = publish(run);
-    expect(published.status).toBe("published");
-    expect(published.reviewStatus).toBe("reviewed");
-    expect(published.reviewedAt).toBeTruthy();
+    // 生成正式排期即发布：不再有单独的 publish 步骤，官方方案生成时就是已发布。
+    expect(run.status).toBe("published");
+    expect(run.reviewStatus).toBe("reviewed");
+    expect(run.reviewedAt).toBeTruthy();
   });
 
   it("keeps R3 manual-needed publish semantics separate from RULE_GAP", () => {
@@ -455,7 +454,8 @@ describe("scheduler pipeline", () => {
     );
 
     expect(run.planCycle).toBe("q1_new");
-    expect(run.reviewStatus).toBe("needs_review");
+    // 生成正式排期即发布，所以官方方案一出来就是已确认的
+    expect(run.reviewStatus).toBe("reviewed");
     expect(run.planPeriod.windowStart).toBe("2026-01-01");
     expect(run.planPeriod.windowEnd).toBe("2026-03-31");
     const onsiteRuleOf = (projectId: string) =>

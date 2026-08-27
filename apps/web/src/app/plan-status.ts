@@ -101,6 +101,13 @@ const gateBlockHint: Record<string, { text: string; view: View; params?: RouteSt
   calendar: { text: "节假日安排需维护", view: "readiness", params: { section: "holidayCalendar" } }
 };
 
+/**
+ * 「能不能生成正式计划」的状态。
+ *
+ * 注意它是**状态不是动作**：真正的动作是首页那三颗「生成年度/一季度/上半年计划」按钮。
+ * 此前这里的文案叫「可正式发布」，还被画成一颗按钮的样子——而它没有 onClick，
+ * 用户把一切准备好、看到它变绿，然后无事可点。文案与呈现都已改回状态。
+ */
 export type ReleaseStatus = {
   className: string;
   disabled: boolean;
@@ -115,11 +122,16 @@ export const releaseStatus = (run: SchedulingRun, planning: PlanningYearWorkspac
   if (!planning.canGenerateOfficial) {
     // 只说第一道没过的闸门。四道全列会让按钮变成一段话，而处理本来就要一道一道来。
     const blocking = planning.readiness.find((gate) => !gate.passed);
-    const hint = blocking ? gateBlockHint[blocking.key] : undefined;
+    let hint = blocking ? gateBlockHint[blocking.key] : undefined;
+    // 规则闸门底下压着两类问题：口径没量化（去规则维护）和项目数据缺口（去项目维护）。
+    // 闸门自己已经按类型出不同的 issue，落点也要跟着分，否则会把人带到无事可做的页面。
+    if (blocking?.key === "rules" && blocking.issues.some((issue) => issue.id === "rules-data-gap")) {
+      hint = { text: "客户基础数据需补齐", view: "projectInput", params: { section: "projectTable" } };
+    }
     return {
       className: "danger",
       disabled: true,
-      label: hint ? `暂不可发布：${hint.text}` : "暂不可发布：准备闸门未通过",
+      label: hint ? `暂不可生成：${hint.text}` : "暂不可生成：准备闸门未通过",
       detail: blocking?.summary,
       target: hint ? { view: hint.view, params: hint.params ?? {} } : undefined
     };
@@ -134,7 +146,7 @@ export const releaseStatus = (run: SchedulingRun, planning: PlanningYearWorkspac
       return {
         className: "danger",
         disabled: true,
-        label: "暂不可发布：存在时间冲突",
+        label: "暂不可生成：存在时间冲突",
         detail: `${run.audit.hardConflicts} 处时间冲突需要处理`,
         target: { view: "schedule", params: { filter: "issues", section: "scheduleMatrix" } }
       };
@@ -142,7 +154,7 @@ export const releaseStatus = (run: SchedulingRun, planning: PlanningYearWorkspac
     return {
       className: "danger",
       disabled: true,
-      label: "暂不可发布：仍有阻断项",
+      label: "暂不可生成：仍有阻断项",
       detail: `${run.audit.ruleGap} 个项目的检查口径或基础数据待补齐`,
       target: { view: "readiness", params: {} }
     };
@@ -151,14 +163,14 @@ export const releaseStatus = (run: SchedulingRun, planning: PlanningYearWorkspac
     return {
       className: "warn",
       disabled: false,
-      label: "可发布但有待人工提示",
+      label: "可生成正式计划（还有待人工项）",
       detail: `${run.audit.pendingManual} 项待人工确认，不阻断发布`
     };
   }
   return {
     className: "primary",
     disabled: false,
-    label: "可正式发布"
+    label: "可生成正式计划"
   };
 };
 

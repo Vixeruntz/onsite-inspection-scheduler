@@ -1060,42 +1060,40 @@ export const generateRun = (
   linkDecisionChains(logs);
   const audit = createAuditReport(projects.length, logs, tasks, conflicts);
 
+  /*
+    「生成年度检查计划」就是发布这个动作本身。
+
+    此前另有一条 publish() 路径，但界面从来没有调用过它——顶栏那颗「可正式发布」
+    是个没有 onClick 的按钮。于是正式方案永远停在 draft、reviewedBy 永远是空，
+    而 verify:runtime 测的却是界面做不到的 生成→publish→归档 流程，所以一直是绿的。
+
+    这个动作本身就是有闸门把守的：四道准备闸门全绿、且 publishable 为真才能触发。
+    所以生成正式方案的人就是把它定为正式的人，如实记下来。
+  */
+  const isOfficial = runType === "official";
+  const operator = options.createdBy ?? "dev-user";
+
   return {
     id: runId,
     runType,
     planCycle,
-    reviewStatus: "needs_review",
-    reviewedAt: null,
-    reviewedBy: null,
+    reviewStatus: isOfficial ? "reviewed" : "needs_review",
+    reviewedAt: isOfficial ? now : null,
+    reviewedBy: isOfficial ? operator : null,
     planPeriod: runPeriod,
     rulesetVersion: ruleset.version,
     inputSnapshotId: newId("snapshot"),
-    status: "draft",
+    status: isOfficial ? "published" : "draft",
     supersedes: options.supersedes ?? null,
     isNamed: false,
     expiresAt: runType === "what_if" ? new Date(Date.parse(now) + 30 * 86_400_000).toISOString() : null,
-    createdBy: options.createdBy ?? "dev-user",
+    createdBy: operator,
     createdAt: now,
-    publishedAt: null,
+    publishedAt: isOfficial ? now : null,
     tasks,
     decisionLogs: logs,
     conflicts,
     audit
-  };
-};
-
-export const publish = (run: SchedulingRun, reviewedBy?: string): SchedulingRun => {
-  if (!run.audit.publishable) {
-    throw new Error("方案存在 RULE_GAP 或硬冲突，不能发布");
-  }
-  const now = new Date().toISOString();
-  return {
-    ...run,
-    reviewStatus: "reviewed",
-    reviewedAt: now,
-    reviewedBy: reviewedBy ?? "业务审核岗",
-    status: "published",
-    publishedAt: now
   };
 };
 

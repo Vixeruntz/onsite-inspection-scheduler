@@ -358,10 +358,10 @@ function ReadinessCenter({
               {officialStatus.label}
             </ViewAction>
           ) : (
-            <button className={`button ${officialStatus.className}`} disabled={officialStatus.disabled} title={officialStatus.detail}>
+            <span className={`release-state ${officialStatus.className}`} title={officialStatus.detail}>
               <ShieldCheck size={15} />
               {officialStatus.label}
-            </button>
+            </span>
           )}
         </div>
       </section>
@@ -785,6 +785,9 @@ export default function Home() {
             {/* 顶栏这颗按钮每一页都在，是业务最常看到的发布状态。
                 不可发布时它必须能直接去处理——原先它是禁用的，只说「准备闸门未通过」，
                 看到的人站在排期页，既不知道是哪一道闸门，也无处可去。 */}
+            {/* 不可生成时它是「去处理」的入口；可以生成时它只是状态——
+                真正的动作是首页那三颗「生成…计划」按钮。此前这里无论如何都画成按钮，
+                而可生成时那颗按钮没有 onClick，用户看到它变绿却无事可点。 */}
             {officialStatus.target ? (
               <ViewAction
                 view={officialStatus.target.view}
@@ -797,10 +800,10 @@ export default function Home() {
                 {officialStatus.label}
               </ViewAction>
             ) : (
-              <button className={`button ${officialStatus.className}`} disabled={officialStatus.disabled} title={officialStatus.detail}>
+              <span className={`release-state ${officialStatus.className}`} title={officialStatus.detail}>
                 <ShieldCheck size={15} />
                 {officialStatus.label}
-              </button>
+              </span>
             )}
           </div>
         </div>

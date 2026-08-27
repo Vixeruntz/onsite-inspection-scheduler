@@ -145,19 +145,49 @@ const rosterIssues = (people: Person[], poolMode: AssigneePoolMode): DataQuality
   return [];
 };
 
+/**
+ * audit.ruleGap 把两类东西算在一起：RULE_GAP（制度口径没量化）和 P*（项目基础数据缺口）。
+ * 修法完全不同——前者去规则维护补口径，后者去项目维护补数据。
+ *
+ * 此前这里对两者盖同一句「待补全业务口径 → 进入规则维护页」。于是 T14 缺「集团旗下
+ * 存量客户数」时，闸门把人指向规则维护页，那里对这个问题无事可做。IssueBoard 分得是对的
+ * （project_data_gap → 项目维护页），两处说法互相矛盾。这里按同一口径拆开。
+ */
+const blockedFrequencyRules = (run: SchedulingRun) =>
+  new Set(
+    run.decisionLogs
+      .filter((log) => log.step === "frequency" && log.result === "block")
+      .map((log) => (log.ruleHit && log.ruleHit !== "RULE_GAP" ? log.ruleHit : "RULE_GAP"))
+  );
+
 const ruleIssues = (run: SchedulingRun): DataQualityIssue[] => {
   const issues: DataQualityIssue[] = [];
   if (run.audit.ruleGap > 0) {
-    issues.push({
-      id: "rules-rule-gap",
-      scope: "rule",
-      severity: "block",
-      title: "待补全业务口径",
-      message: `${run.audit.ruleGap} 个项目命中制度写明“以资产管理部要求为准”或尚未量化的检查口径，正式发布前必须补全业务规则。`,
-      field: "frequency",
-      recordId: null,
-      suggestedAction: "进入规则维护页，在“制度依据”中确认业务口径并配置量化次数"
-    });
+    const hitRules = blockedFrequencyRules(run);
+    const dataGapOnly = hitRules.size > 0 && [...hitRules].every((rule) => rule.startsWith("P"));
+    issues.push(
+      dataGapOnly
+        ? {
+            id: "rules-data-gap",
+            scope: "rule",
+            severity: "block",
+            title: "待补客户基础数据",
+            message: `${run.audit.ruleGap} 个项目缺少判断检查频次所需的基础数据（如集团旗下存量客户数），补齐后系统会自动算出频次。`,
+            field: "frequency",
+            recordId: null,
+            suggestedAction: "进入项目维护页补齐项目基础数据"
+          }
+        : {
+            id: "rules-rule-gap",
+            scope: "rule",
+            severity: "block",
+            title: "待补全业务口径",
+            message: `${run.audit.ruleGap} 个项目命中制度写明“以资产管理部要求为准”或尚未量化的检查口径，正式发布前必须补全业务规则。`,
+            field: "frequency",
+            recordId: null,
+            suggestedAction: "进入规则维护页，在“制度依据”中确认业务口径并配置量化次数"
+          }
+    );
   }
   if (run.audit.pendingManual > 0) {
     issues.push({

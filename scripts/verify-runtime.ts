@@ -773,10 +773,13 @@ const run = async () => {
       });
     }
 
-    // ⑨ 发布
+    // ⑨ 生成正式排期即发布——这一步在 ⑥ 就完成了，这里只复核状态与审核人。
+    //
+    // 原先这里另调 /runs/:id/publish。那条路径界面从来没有调用过（顶栏「可正式发布」
+    // 是个没有 onClick 的按钮），于是这道闸门一直在验一条用户做不到的流程，还一直绿着。
+    // 现在按界面真实流程验：生成 → 处置待人工 → 归档。
     const publishedRun = await storyJson<{ status: string; reviewedBy: string; audit: { manualOverrides: number } }>(
-      `/runs/${officialRun.id}/publish`,
-      { method: "POST", headers: { "x-operator": encodeURIComponent("运行验证员") } }
+      `/runs/${officialRun.id}`
     );
 
     // ⑩ A1 不变式：发布后编辑无关字段，不得替换已发布方案
