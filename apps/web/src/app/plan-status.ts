@@ -198,7 +198,11 @@ export const releaseTodoFromIssue = (issue: PublishIssue): ReleaseTodo => {
         ? "补充项目数据"
         : issue.kind === "manual_confirm"
           ? "处理人工项"
-          : "查看提示";
+          // 时间冲突原先走这条 else 分支，标签是「查看提示」——而它是阻断发布的硬问题，
+          // 说成「提示」既不准确，也让人以为看看就行。
+          : issue.kind === "time_conflict"
+            ? "处理冲突"
+            : "确认接受";
   const meta = issue.affectedProjectCount > 1
     ? `影响 ${issue.affectedProjectCount} 个项目`
     : issue.projectName ? `项目：${issue.projectName}` : "当前方案";

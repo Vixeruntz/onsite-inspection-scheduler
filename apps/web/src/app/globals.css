@@ -4094,6 +4094,43 @@ details.decision-item:not([open]) {
   待人工任务的二选一。这块曾经是两个 <span class="chip">「安排检查 / 本年不安排」，
   看着像开关、其实点不动，业务因此找不到确认在哪。现在是两个真按钮。
 */
+/*
+  时间冲突的处理区。冲突此前在界面上完全没有位置——run.conflicts 全前端只被
+  引用过一次，业务只看得到首页一个数字，找不到是哪两个任务撞了、更没法处理。
+*/
+.conflict-decision {
+  display: grid;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+
+.conflict-item {
+  display: grid;
+  gap: 8px;
+  border: 1px solid #f0c9c0;
+  border-radius: 8px;
+  background: #fdf6f4;
+  padding: 12px;
+}
+
+.conflict-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.conflict-item p {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.55;
+}
+
+.conflict-reason {
+  display: grid;
+  gap: 4px;
+  font-size: 12px;
+}
+
 .manual-decision {
   display: grid;
   gap: 9px;

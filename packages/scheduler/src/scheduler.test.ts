@@ -17,11 +17,14 @@ import {
 import { evaluateCondition } from "./rule-engine.js";
 import { DEFAULT_ONSITE_PER_WEEK } from "./task-placer.js";
 import {
+  conflictKey,
+  decideConflict,
   generateRun,
   isRunLocked,
   latestRunEndDate,
   overrideDecision,
-  publish
+  publish,
+  rescheduleTask
 } from "./scheduler.js";
 import { businessRuleByTechnicalId, evidenceForRule } from "./business-rules.js";
 import {
@@ -1435,5 +1438,96 @@ describe("人工确认「安排检查」", () => {
     }
     expect(run.audit.pendingManual).toBe(0);
     expect(run.audit.hardConflicts).toBeLessThanOrEqual(baseRun.audit.hardConflicts);
+  });
+});
+
+describe("时间冲突的处理", () => {
+  /**
+   * 冲突模型一直有 status: open | resolved | overridden 和 resolution 字段，
+   * audit 和 issue-board 也早就按 status === "open" 过滤——只是全站没有任何代码
+   * 写过 open 以外的值。业务看到「时间冲突 2」却无从下手，根子在这。
+   *
+   * 这组测试盯住补上的写入方：重排能消冲突、放行能留痕、放行决定跨重算仍然有效。
+   */
+  const workspace = createDemoWorkspace();
+  const ctx = { people: workspace.people, projects: demoProjects };
+
+  /**
+   * 把某个项目的非现场挪到与它现场同一天，造出 H-2（间隔不足 28 天）。
+   *
+   * 用 H-2 而不是 H-4：每周上限是 2，而演示数据里每人最多两个现场任务，
+   * 凑不出第三个，H-4 在这份数据上造不出来。
+   */
+  const conflictPair = (() => {
+    const base = workspace.currentRun;
+    for (const onsite of base.tasks.filter((task) => task.checkType === "onsite" && task.isPlaced && task.scheduledDate)) {
+      const offsite = base.tasks.find(
+        (task) => task.projectId === onsite.projectId && task.checkType === "offsite" && task.isPlaced && task.scheduledDate
+      );
+      if (offsite) return { onsite, offsite };
+    }
+    return null;
+  })();
+
+  const withHardConflict = () =>
+    overrideDecision(workspace.currentRun, conflictPair!.offsite.id, "scheduledDate", conflictPair!.onsite.scheduledDate, "测试：制造冲突", "测试员", ctx);
+
+  it("同项目现场与非现场挨太近会被算成硬冲突", () => {
+    if (!conflictPair) return;
+    const run = withHardConflict();
+    expect(run.audit.hardConflicts).toBeGreaterThan(0);
+    expect(run.conflicts.some((conflict) => conflict.kind === "H-2" && conflict.status === "open")).toBe(true);
+  });
+
+  it("例外放行后冲突不再计入阻断，且发布闸门放行", () => {
+    if (!conflictPair) return;
+    const run = withHardConflict();
+    const conflict = run.conflicts.find((item) => item.severity === "hard" && item.status === "open")!;
+    const decided = decideConflict(run, conflictKey(conflict), "overridden", "业务确认本周可承接", "徐珺");
+    expect(decided.conflicts.find((item) => conflictKey(item) === conflictKey(conflict))?.status).toBe("overridden");
+    expect(decided.audit.hardConflicts).toBe(run.audit.hardConflicts - 1);
+  });
+
+  it("放行必须填理由——带着已知的制度偏离发布，不能没有交代", () => {
+    if (!conflictPair) return;
+    const run = withHardConflict();
+    const conflict = run.conflicts.find((item) => item.severity === "hard" && item.status === "open")!;
+    expect(() => decideConflict(run, conflictKey(conflict), "overridden", "   ", "徐珺")).toThrowError(/必须填写理由/);
+  });
+
+  it("放行留下操作人、理由和时间，事后查得到是谁放的", () => {
+    if (!conflictPair) return;
+    const run = withHardConflict();
+    const conflict = run.conflicts.find((item) => item.severity === "hard" && item.status === "open")!;
+    const decided = decideConflict(run, conflictKey(conflict), "overridden", "业务确认本周可承接", "徐珺");
+    const resolution = decided.conflicts.find((item) => conflictKey(item) === conflictKey(conflict))?.resolution;
+    expect(resolution).toMatchObject({ operator: "徐珺", reason: "业务确认本周可承接" });
+  });
+
+  it("放行决定跨重算依然有效——这正是稳定键的意义", () => {
+    if (!conflictPair) return;
+    const run = withHardConflict();
+    const conflict = run.conflicts.find((item) => item.severity === "hard" && item.status === "open")!;
+    const decided = decideConflict(run, conflictKey(conflict), "overridden", "业务确认本周可承接", "徐珺");
+    // 改动一个不相干的任务，触发冲突整体重算
+    const unrelated = decided.tasks.find((task) => !conflict.taskIds.includes(task.id) && task.isPlaced && task.checkType === "offsite")!;
+    const after = overrideDecision(decided, unrelated.id, "assigneeId", unrelated.assigneeId, "无关改动", "测试员", ctx);
+    expect(after.conflicts.find((item) => conflictKey(item) === conflictKey(conflict))?.status).toBe("overridden");
+  });
+
+  it("稳定键与任务顺序无关，否则重算一次就对不上了", () => {
+    expect(conflictKey({ kind: "H-2", taskIds: ["b", "a"] })).toBe(conflictKey({ kind: "H-2", taskIds: ["a", "b"] }));
+    expect(conflictKey({ kind: "H-2", taskIds: ["a"] })).not.toBe(conflictKey({ kind: "H-4", taskIds: ["a"] }));
+  });
+
+  it("系统重排能把冲突消掉，而且任务仍然有日期", () => {
+    if (!conflictPair) return;
+    const run = withHardConflict();
+    const conflict = run.conflicts.find((item) => item.kind === "H-2" && item.status === "open");
+    if (!conflict) return;
+    const moved = rescheduleTask(run, conflict.taskIds[0]!, "系统重排以消除冲突", "测试员", ctx);
+    const task = moved.tasks.find((item) => item.id === conflict.taskIds[0]!)!;
+    expect(task.scheduledDate).toBeTruthy();
+    expect(moved.audit.hardConflicts).toBeLessThan(run.audit.hardConflicts);
   });
 });

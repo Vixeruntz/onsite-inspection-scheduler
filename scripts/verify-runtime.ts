@@ -229,6 +229,45 @@ const run = async () => {
       detail: `${arrangeResponse?.status ?? "skip"} 落位=${arrangedTask?.scheduledDate ?? "无"}, 待人工 ${arrangeRun.audit.pendingManual}->${arranged?.audit.pendingManual ?? "?"}, 硬冲突 ${arrangeRun.audit.hardConflicts}->${arranged?.audit.hardConflicts ?? "?"}`
     });
 
+    // 时间冲突：造一个 H-2（把非现场挪到与本项目现场同一天），再用「系统重排」消掉。
+    // 光验接口 200 没意义，要验冲突数字真的从 0 涨上去、又真的被重排消回 0。
+    const conflictBase = arranged ?? arrangeRun;
+    const onsiteTask = conflictBase.tasks.find((task) => (task as { checkType?: string }).checkType === "onsite" && task.scheduledDate);
+    const offsiteTask = onsiteTask
+      ? conflictBase.tasks.find(
+          (task) =>
+            (task as { checkType?: string; projectId?: string }).checkType === "offsite" &&
+            (task as { projectId?: string }).projectId === (onsiteTask as { projectId?: string }).projectId &&
+            task.scheduledDate
+        )
+      : undefined;
+    const makeConflict = offsiteTask
+      ? await fetchWithRetry(`http://127.0.0.1:${webPort}/api/backend/runs/${arrangeRun.id}/tasks/${offsiteTask.id}/override`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ field: "scheduledDate", value: onsiteTask!.scheduledDate, reason: "运行验证：制造时间冲突" })
+        })
+      : null;
+    const conflicted = makeConflict?.ok ? ((await makeConflict.json()) as { audit: { hardConflicts: number } }) : null;
+    const fixConflict = conflicted
+      ? await fetchWithRetry(`http://127.0.0.1:${webPort}/api/backend/runs/${arrangeRun.id}/tasks/${offsiteTask!.id}/reschedule`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ reason: "运行验证：系统重排" })
+        })
+      : null;
+    const fixed = fixConflict?.ok ? ((await fixConflict.json()) as { hardConflicts: number; scheduledDate: string | null }) : null;
+    checks.push({
+      name: "web-conflict-reschedule",
+      ok:
+        Boolean(offsiteTask) &&
+        (conflicted?.audit.hardConflicts ?? 0) > 0 &&
+        fixConflict?.status === 200 &&
+        fixed?.hardConflicts === 0 &&
+        Boolean(fixed?.scheduledDate),
+      detail: `造冲突=${makeConflict?.status ?? "skip"} 硬冲突->${conflicted?.audit.hardConflicts ?? "?"}, 重排=${fixConflict?.status ?? "skip"} 硬冲突->${fixed?.hardConflicts ?? "?"} 新周次=${fixed?.scheduledDate ?? "无"}`
+    });
+
     const apiWorkspace = await fetchWithRetry(`http://127.0.0.1:${apiPort}/workspace`);
     const workspace = (await apiWorkspace.json()) as {
       projects: Array<{ id: string }>;

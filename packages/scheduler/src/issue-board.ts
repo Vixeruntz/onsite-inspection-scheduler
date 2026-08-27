@@ -117,7 +117,13 @@ export const createIssueBoard = ({ run, projects, ruleDrafts = [], people = [] }
       title: conflict.message,
       objectLabel: conflict.severity === "hard" ? "时间冲突" : "排期提示",
       description: conflict.severity === "hard" ? "该冲突会阻断正式发布。" : "软提示不阻断发布，建议发布前确认。",
-      requiredAction: task ? "到排期方案查看任务并确认是否接受。" : "到排期方案查看冲突详情。",
+      // 原文是「到排期方案查看任务并确认是否接受」——但系统里当时并没有「接受」这个动作，
+      // 是一句兑现不了的承诺。现在两条路都真实存在，如实写明。
+      requiredAction: !task
+        ? "到排期方案查看冲突详情。"
+        : conflict.severity === "hard"
+          ? "到排期方案用「系统重排」另找周次；确实无法避开时可例外放行，需填写理由。"
+          : "到排期方案查看；确认可以接受后点「已确认接受」。",
       technicalRuleId: conflict.kind,
       projectIds: task ? [task.projectId] : [],
       projectNames: task ? [task.projectName] : [],

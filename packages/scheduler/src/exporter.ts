@@ -257,17 +257,31 @@ const makeIssueRows = (run: SchedulingRun): WorkbookRow[] => {
       问题: task.status === "unplaceable" ? "缺少可用完整工作周" : task.scheduledDate ? "需人工确认" : "缺少开始日期",
       建议动作: "确认负责人和开始日期"
     }));
-  const conflictRows = run.conflicts.map((conflict) => ({
-    类型: conflictSeverityLabel[conflict.severity],
-    项目编号: "",
-    项目名称: "",
-    检查形式: "",
-    当前负责人: "",
-    当前时间: "",
-    问题: conflict.message,
-    建议动作: conflictStatusLabel[conflict.status],
-    关联任务: conflict.taskIds.join("；")
-  }));
+  // 冲突行原先项目编号和名称都是空的，只有一串 taskId——业务拿到报告没法把冲突
+  // 对到具体客户上。「建议动作」这一列填的还是状态（「待处理」），不是动作。
+  const conflictRows = run.conflicts.map((conflict) => {
+    const related = conflict.taskIds
+      .map((taskId) => run.tasks.find((task) => task.id === taskId))
+      .filter((task): task is Task => Boolean(task));
+    const resolution = conflict.resolution as { reason?: string; operator?: string; at?: string } | null;
+    const action =
+      conflict.status !== "open"
+        ? `${conflictStatusLabel[conflict.status]}：${resolution?.reason ?? "无理由记录"}（${resolution?.operator ?? "未知"}）`
+        : conflict.severity === "hard"
+          ? "到排期方案用「系统重排」另找周次；确实无法避开时可例外放行，需填写理由"
+          : "确认可以接受后点「已确认接受」";
+    return {
+      类型: conflictSeverityLabel[conflict.severity],
+      项目编号: [...new Set(related.map((task) => task.projectId))].join("；"),
+      项目名称: [...new Set(related.map((task) => task.projectName))].join("；"),
+      检查形式: [...new Set(related.map((task) => checkTypeLabel(task.checkType)))].join("；"),
+      当前负责人: [...new Set(related.map((task) => task.assigneeName ?? "待安排"))].join("；"),
+      当前时间: related.map((task) => formatWindow(task)).join("；"),
+      问题: conflict.message,
+      建议动作: action,
+      关联任务: conflict.taskIds.join("；")
+    };
+  });
   return [...manualRows, ...conflictRows];
 };
 

@@ -8,7 +8,7 @@
  */
 
 import { labelMaps, type DecisionExplanation, type IssueBoard, type Person, type Project, type SchedulingRun, type TagDefinition, type Task } from "@inspection/domain";
-import { createDecisionExplanations, explainAssignmentBasis } from "@inspection/scheduler";
+import { conflictKey, createDecisionExplanations, explainAssignmentBasis } from "@inspection/scheduler";
 import { AlertTriangle, CalendarDays, Check, ChevronRight, ListFilter, Lock, Search, ShieldCheck, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { monthTaskClasses, projectStatus, stepStatus, tasksForProject } from "../../lib/demo";
@@ -766,6 +766,47 @@ export function TaskResolutionCard({
     }
   };
 
+  // 这个任务卷进了哪些还没处理的冲突。冲突算得出来却从没在界面上列过，
+  // 业务只看得到首页一个数字「时间冲突 N」，点进去也找不到是哪两个任务撞了。
+  const openConflicts = run.conflicts.filter((conflict) => conflict.status === "open" && conflict.taskIds.includes(task.id));
+  const [conflictReason, setConflictReason] = useState("");
+
+  const resolveConflict = async (conflict: (typeof openConflicts)[number], action: "reschedule" | "decide") => {
+    if (!editState.editable) {
+      setMessage({ tone: "warn", text: editState.reason });
+      return;
+    }
+    setSaving(true);
+    setMessage(null);
+    try {
+      if (action === "reschedule") {
+        await request<SchedulingRun>(`/runs/${run.id}/tasks/${task.id}/reschedule`, {
+          method: "POST",
+          body: JSON.stringify({ reason: "系统重排以消除时间冲突" })
+        });
+        setMessage({ tone: "success", text: "已重排到不冲突的周次" });
+      } else {
+        await request<SchedulingRun>(`/runs/${run.id}/conflicts/decide`, {
+          method: "POST",
+          body: JSON.stringify({
+            conflictKey: conflictKey(conflict),
+            status: conflict.severity === "hard" ? "overridden" : "resolved",
+            reason: conflictReason
+          })
+        });
+        setMessage({
+          tone: "success",
+          text: conflict.severity === "hard" ? "已例外放行，理由与操作人已写入审计留痕" : "已确认接受该提示"
+        });
+        setConflictReason("");
+      }
+    } catch (error) {
+      setMessage({ tone: "error", text: error instanceof Error ? readableApiError(error.message) : "处理冲突失败" });
+    } finally {
+      setSaving(false);
+    }
+  };
+
   const dispositionReason = { skip: skipReason, reopen: reopenReason, arrange: defaultArrangeReason };
   const dispositionDone = {
     skip: "已确认本年不安排，任务已移出待人工队列",
@@ -812,6 +853,46 @@ export function TaskResolutionCard({
           <button className="button" disabled={!editState.editable || saving} onClick={() => setEditingPlacedTask(true)} type="button">
             调整此任务
           </button>
+        </div>
+      ) : null}
+      {openConflicts.length ? (
+        /*
+          冲突此前在界面上没有任何位置：run.conflicts 全前端只被引用过一次
+          （传进 createDecisionExplanations 生成解释文本），首页那个「时间冲突 N」
+          点进去筛的还是 projectStatus，跟冲突无关。业务看得到数字，找不到是哪两个任务撞了。
+        */
+        <div className="conflict-decision">
+          {openConflicts.map((conflict) => (
+            <div className="conflict-item" key={conflictKey(conflict)}>
+              <div className="conflict-head">
+                <strong>{conflict.severity === "hard" ? "时间冲突" : "排期提示"}</strong>
+                <span className="chip">{conflict.kind}</span>
+              </div>
+              <p>{conflict.message}</p>
+              <div className="inline-actions left">
+                <button className="button primary" disabled={!editState.editable || saving} onClick={() => void resolveConflict(conflict, "reschedule")} type="button">
+                  系统重排
+                </button>
+                <button
+                  className="button"
+                  disabled={!editState.editable || saving || !conflictReason.trim()}
+                  onClick={() => void resolveConflict(conflict, "decide")}
+                  type="button"
+                >
+                  {conflict.severity === "hard" ? "例外放行" : "已确认接受"}
+                </button>
+              </div>
+              <label className="conflict-reason">
+                <span>{conflict.severity === "hard" ? "放行理由（必填）" : "接受说明（必填）"}</span>
+                <input className="search" value={conflictReason} onChange={(event) => setConflictReason(event.target.value)} />
+              </label>
+              <span className="muted small">
+                {conflict.severity === "hard"
+                  ? "优先用「系统重排」另找一个不冲突的周次。放行等于带着已知的制度偏离发布，理由和操作人会写入审计留痕并在导出报告里标出。"
+                  : "软提示不阻断发布。确认接受后它会从待办清单消失，说明会写入审计留痕。"}
+              </span>
+            </div>
+          ))}
         </div>
       ) : null}
       {needsManualAction && !isSkipped ? (
@@ -1408,6 +1489,13 @@ export function ScheduleView({
       if (!projectMatchesScheduleFilters(project, tasks, personById, personByName, filters, algorithmPersonTypeLabels)) return false;
       if (mode === "manual") return tasks.some((task) => isManualTask(task) && taskWithProjectMatchesScheduleFilters(project, task, personById, personByName, filters, algorithmPersonTypeLabels));
       if (mode === "issues") {
+        // 原先只看 projectStatus（决策日志结果），与冲突毫无关系——
+        // 首页「时间冲突 N」点进来，有冲突但日志全 pass 的项目根本不会出现。
+        const taskIds = new Set(tasks.map((item) => item.id));
+        const hasOpenConflict = run.conflicts.some(
+          (conflict) => conflict.status === "open" && conflict.taskIds.some((id) => taskIds.has(id))
+        );
+        if (hasOpenConflict) return true;
         const status = projectStatus(run, projectId);
         return status === "warn" || status === "block";
       }

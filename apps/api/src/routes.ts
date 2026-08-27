@@ -267,6 +267,17 @@ export const workspaceRoutes: RouteDefinition[] = [
         }>(r)
       )
   },
+  // 时间冲突：先试重排，改不掉再走例外放行（硬冲突）或确认接受（软冲突）。
+  {
+    method: "POST",
+    path: "runs/:id/tasks/:taskId/reschedule",
+    handler: (r) => r.service.rescheduleConflictTask(param(r, "id"), param(r, "taskId"), (r.body ?? {}) as { reason?: string })
+  },
+  {
+    method: "POST",
+    path: "runs/:id/conflicts/decide",
+    handler: (r) => r.service.decideRunConflict(param(r, "id"), (r.body ?? {}) as { conflictKey?: string; status?: string; reason?: string })
+  },
   {
     method: "POST",
     path: "runs/:id/tasks/bulk-disposition",

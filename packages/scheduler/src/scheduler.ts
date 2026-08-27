@@ -317,11 +317,73 @@ const offsiteGapScore = (week: string, onsiteDates: string[]) => {
   };
 };
 
+/**
+ * 冲突的稳定身份。
+ *
+ * validateTasks 每次都重算并用 newId 发新 ID，所以 conflict.id 不能用来记「这条已经处理过」——
+ * 下一次任何改动都会把它冲掉。同一组任务上的同一类冲突，键必须恒定，
+ * 业务的放行/接受决定才留得住。
+ */
+export const conflictKey = (conflict: Pick<Conflict, "kind" | "taskIds">) =>
+  `${conflict.kind}:${[...conflict.taskIds].sort().join("|")}`;
+
+/** 放行/接受的决定记在决策日志里，这是识别那条日志的标记。 */
+const CONFLICT_DECISION_RULE = "conflict";
+
+export type ConflictDecision = {
+  conflictKey: string;
+  status: "resolved" | "overridden";
+  reason: string;
+  operator: string;
+  at: string;
+};
+
+/** 从决策日志里把冲突决定读出来。后写的覆盖先写的，业务可以改主意。 */
+export const conflictDecisionsFromLogs = (logs: DecisionLog[]): Map<string, ConflictDecision> => {
+  const decisions = new Map<string, ConflictDecision>();
+  for (const entry of logs) {
+    if (entry.step !== "override" || entry.ruleHit !== CONFLICT_DECISION_RULE) continue;
+    const key = typeof entry.output?.conflictKey === "string" ? entry.output.conflictKey : null;
+    const status = entry.output?.status === "resolved" || entry.output?.status === "overridden" ? entry.output.status : null;
+    if (!key || !status) continue;
+    decisions.set(key, {
+      conflictKey: key,
+      status,
+      reason: entry.override?.reason ?? entry.reason,
+      operator: entry.override?.operator ?? "unknown",
+      at: entry.override?.at ?? entry.createdAt
+    });
+  }
+  return decisions;
+};
+
+/**
+ * 把业务做过的决定回填到刚算出来的冲突上。
+ *
+ * audit 与 issue-board 早就按 status === "open" 过滤了，只是从来没有代码写过别的值——
+ * 这里补上的正是那个缺失的写入方。
+ */
+const applyConflictDecisions = (conflicts: Conflict[], logs: DecisionLog[]): Conflict[] => {
+  const decisions = conflictDecisionsFromLogs(logs);
+  if (!decisions.size) return conflicts;
+  return conflicts.map((conflict) => {
+    const decision = decisions.get(conflictKey(conflict));
+    if (!decision) return conflict;
+    return {
+      ...conflict,
+      status: decision.status,
+      resolution: { reason: decision.reason, operator: decision.operator, at: decision.at }
+    };
+  });
+};
+
 const validateTasks = (
   runId: string,
   tasks: Task[],
   calendar: HolidayCalendar,
-  onsiteWeekLimitById: Map<string, number> = new Map()
+  onsiteWeekLimitById: Map<string, number> = new Map(),
+  /** 已有的决策日志。业务放行过的冲突不再算作未处理。 */
+  decisionLogs: DecisionLog[] = []
 ) => {
   const conflicts: Conflict[] = [];
   const onsite = tasks.filter((task) => task.checkType === "onsite" && task.scheduledDate && task.isPlaced);
@@ -414,7 +476,7 @@ const validateTasks = (
     }
   }
 
-  return conflicts;
+  return applyConflictDecisions(conflicts, decisionLogs);
 };
 
 export const generateRun = (
@@ -1066,7 +1128,15 @@ const arrangeManualTask = (
   );
 
   if (task.checkType === "onsite") {
-    const placer = createGreedyTaskPlacer(weeks);
+    // 现场也要避开本项目非现场的 28 天窗口（H-2）。
+    // generateRun 里不需要这一步，因为它先排现场、再让非现场避开——靠的是顺序。
+    // 但重排一个已排的现场任务时，非现场早就落好了，不加这个约束就永远修不掉 H-2：
+    // 落位器会把它放回原来那一周，用户看到「重排了但冲突还在」。
+    const projectOffsiteDates = siblings
+      .filter((item) => item.checkType === "offsite")
+      .map((item) => item.scheduledDate!);
+    const usableWeeks = weeks.filter((week) => !offsiteGapScore(week, projectOffsiteDates).hard);
+    const placer = createGreedyTaskPlacer(usableWeeks.length ? usableWeeks : weeks);
     // 先把方案里已排的现场任务灌进放置器，容量才反映真实占用；
     // 不灌的话会把本任务排进一个已经满员的周，落位完立刻变成 H-4 冲突。
     for (const placed of run.tasks) {
@@ -1203,9 +1273,10 @@ export const overrideDecision = (
     },
     now
   );
-  const conflicts = validateTasks(run.id, nextTasks, resolveHolidayCalendar(run.planPeriod.year));
+  // 先拼日志再算冲突：冲突的放行决定就存在日志里，顺序反了本次决定看不到。
   const decisionLogs = [...run.decisionLogs, overrideLog];
   linkDecisionChains(decisionLogs);
+  const conflicts = validateTasks(run.id, nextTasks, resolveHolidayCalendar(run.planPeriod.year), new Map(), decisionLogs);
   return {
     ...run,
     tasks: nextTasks,
@@ -1214,6 +1285,106 @@ export const overrideDecision = (
     audit: createAuditReport(run.audit.inputProjects, decisionLogs, nextTasks, conflicts)
   };
 };
+
+/**
+ * 系统重排：给一个已排任务另找一个不冲突的周次。
+ *
+ * 四种硬冲突全都能靠重排解决，因为落位器本来就在避开它们——
+ * H-5 靠 availableWeeks 只返回完整工作周，H-4 靠 weeklyLimit，
+ * H-1 靠 halfRequirement，H-2 靠 offsiteGapScore 排除不足 28 天的周。
+ * 所以这里直接复用 arrangeManualTask，不写第二套落位逻辑。
+ *
+ * 重排优先于放行：能改到不冲突就不该带着偏离发布。
+ */
+export const rescheduleTask = (
+  run: SchedulingRun,
+  taskId: string,
+  reason: string,
+  operator = "dev-user",
+  context: { people?: Person[]; projects?: Project[] } = {}
+): SchedulingRun => {
+  const task = run.tasks.find((candidate) => candidate.id === taskId);
+  if (!task) throw new Error(`Task not found: ${taskId}`);
+  const placed = arrangeManualTask(run, task, context.people ?? [], context.projects ?? []);
+  if (!placed) throw new ManualArrangeUnplaceableError(task);
+  // 落位算出来的周次和现在一样，说明冲突不是这个任务能自己让开的
+  // （例如 H-4 里另一个任务才是后来的），如实告诉用户去改另一个。
+  if (placed.scheduledDate === task.scheduledDate) {
+    throw new RescheduleNoBetterSlotError(task);
+  }
+  return overrideDecision(run, taskId, "scheduledDate", placed.scheduledDate, reason, operator, context);
+};
+
+export class RescheduleNoBetterSlotError extends Error {
+  constructor(task: Task) {
+    super(
+      `${task.projectName} 重排后仍是同一个周次——换这个任务解决不了冲突。` +
+        "请改另一条相关任务的时间，或调整负责人。"
+    );
+    this.name = "RescheduleNoBetterSlotError";
+  }
+}
+
+/**
+ * 对一条时间冲突做出决定：硬冲突「例外放行」，软冲突「已确认接受」。
+ *
+ * 硬冲突是制度硬要求（上下半年各一次、错开 28 天、同人同周上限、不排进节假日），
+ * 放行等于带着已知偏离发布，所以理由必填、记录操作人，导出报告里也会标出来。
+ * 优先走「系统重排」——能改到不冲突就不该放行。
+ *
+ * 决定按稳定键存进决策日志，不另起状态容器：留痕天然完整，
+ * 也不用改 SchedulingRun 的形状。
+ */
+export const decideConflict = (
+  run: SchedulingRun,
+  key: string,
+  status: "resolved" | "overridden",
+  reason: string,
+  operator = "dev-user"
+): SchedulingRun => {
+  const target = run.conflicts.find((conflict) => conflictKey(conflict) === key);
+  if (!target) throw new Error(`Conflict not found: ${key}`);
+  if (!reason.trim()) {
+    throw new ConflictDecisionReasonRequiredError(target);
+  }
+  const now = new Date().toISOString();
+  const decisionLog = log(
+    {
+      runId: run.id,
+      projectId: run.tasks.find((task) => target.taskIds.includes(task.id))?.projectId ?? "",
+      taskId: target.taskIds[0] ?? null,
+      step: "override",
+      ruleHit: CONFLICT_DECISION_RULE,
+      ruleText: status === "overridden" ? "硬冲突例外放行" : "软冲突已确认接受",
+      inputs: { conflictKind: target.kind, message: target.message },
+      output: { conflictKey: key, status },
+      result: "warn",
+      reason: reason.trim(),
+      override: { operator, reason: reason.trim(), prev: "open", next: status, at: now }
+    },
+    now
+  );
+  const decisionLogs = [...run.decisionLogs, decisionLog];
+  linkDecisionChains(decisionLogs);
+  const conflicts = validateTasks(run.id, run.tasks, resolveHolidayCalendar(run.planPeriod.year), new Map(), decisionLogs);
+  return {
+    ...run,
+    decisionLogs,
+    conflicts,
+    audit: createAuditReport(run.audit.inputProjects, decisionLogs, run.tasks, conflicts)
+  };
+};
+
+export class ConflictDecisionReasonRequiredError extends Error {
+  constructor(conflict: Conflict) {
+    super(
+      conflict.severity === "hard"
+        ? `例外放行「${conflict.message}」必须填写理由——这是带着已知的制度偏离发布，理由会写入审计留痕。`
+        : `确认接受「${conflict.message}」需要填写说明，说明会写入审计留痕。`
+    );
+    this.name = "ConflictDecisionReasonRequiredError";
+  }
+}
 
 export const adjustProjectTaskCount = (
   run: SchedulingRun,
@@ -1278,9 +1449,9 @@ export const adjustProjectTaskCount = (
     },
     now
   );
-  const conflicts = validateTasks(run.id, nextTasks, resolveHolidayCalendar(run.planPeriod.year));
   const decisionLogs = [...run.decisionLogs, overrideLog];
   linkDecisionChains(decisionLogs);
+  const conflicts = validateTasks(run.id, nextTasks, resolveHolidayCalendar(run.planPeriod.year), new Map(), decisionLogs);
   return {
     ...run,
     tasks: nextTasks,

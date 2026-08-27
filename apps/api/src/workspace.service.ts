@@ -63,7 +63,11 @@ import {
   syncProjectTags,
   tagsForScope,
   validateTagLibrary,
+  ConflictDecisionReasonRequiredError,
   ManualArrangeUnplaceableError,
+  RescheduleNoBetterSlotError,
+  decideConflict,
+  rescheduleTask,
   type ManualDisposition,
   createHolidayCalendar,
   listHolidayCalendars,
@@ -1543,6 +1547,53 @@ export class WorkspaceService {
       });
     } catch (error) {
       if (error instanceof ManualArrangeUnplaceableError) throw new BadRequestException(error.message);
+      throw error;
+    }
+  }
+
+  // ── 时间冲突 ────────────────────────────────────────────────────────
+  //
+  // 冲突模型一直有 status 和 resolution 字段，audit 与 issue-board 也早就按
+  // status === "open" 过滤——只是从来没有代码写过 open 以外的值。这里补的正是那个写入方。
+  // 优先重排：能改到不冲突就不该带着已知的制度偏离发布。
+
+  rescheduleConflictTask(id: string, taskId: string, body: { reason?: string }) {
+    const run = this.requireRun(id);
+    this.assertRunEditable(run);
+    try {
+      const next = rescheduleTask(run, taskId, body.reason?.trim() || "系统重排以消除时间冲突", this.operator, {
+        people: this.workspace.people,
+        projects: this.workspace.projects
+      });
+      this.replaceRun(next);
+      this.persistState();
+      const task = next.tasks.find((item) => item.id === taskId);
+      return { taskId, scheduledDate: task?.scheduledDate ?? null, endDate: task?.endDate ?? null, hardConflicts: next.audit.hardConflicts };
+    } catch (error) {
+      if (error instanceof ManualArrangeUnplaceableError || error instanceof RescheduleNoBetterSlotError) {
+        throw new BadRequestException(error.message);
+      }
+      throw error;
+    }
+  }
+
+  decideRunConflict(id: string, body: { conflictKey?: string; status?: string; reason?: string }) {
+    const run = this.requireRun(id);
+    this.assertRunEditable(run);
+    const key = body.conflictKey?.trim();
+    if (!key) throw new BadRequestException("请指定要处理的冲突");
+    const status = body.status === "overridden" || body.status === "resolved" ? body.status : null;
+    if (!status) throw new BadRequestException("处理方式只能是例外放行或确认接受");
+    try {
+      const next = decideConflict(run, key, status, body.reason ?? "", this.operator);
+      this.replaceRun(next);
+      this.persistState();
+      return { conflictKey: key, status, hardConflicts: next.audit.hardConflicts, publishable: next.audit.publishable };
+    } catch (error) {
+      if (error instanceof ConflictDecisionReasonRequiredError) throw new BadRequestException(error.message);
+      if (error instanceof Error && error.message.startsWith("Conflict not found")) {
+        throw new BadRequestException("这条冲突已经不存在了，可能刚被别的改动消除。请刷新后重看。");
+      }
       throw error;
     }
   }
