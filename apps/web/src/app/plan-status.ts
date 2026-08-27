@@ -85,26 +85,74 @@ export const taskBusinessReason = (run: SchedulingRun, task: Task | null) => {
   return manualLog?.reason ?? (task.status === "exempted" ? "员工已确认本年度不安排该任务。" : "需要发布前人工确认。");
 };
 
-export const releaseStatus = (run: SchedulingRun, planning: PlanningYearWorkspace) => {
+/**
+ * 每道准备闸门没过时，「还差哪一步」的业务说法，以及去哪儿处理。
+ *
+ * 闸门的 summary 是完整句子（例：「项目已维护，需重新冻结年度项目池」），
+ * 适合放 title 提示，但太长不适合当按钮文案，所以这里另给一句短的。
+ *
+ * 节假日没有 view：全系统没有维护节假日的界面，硬编码在 calendar.ts 里。
+ * 与其给一个点了没用的落点，不如如实指回准备状态、让人看到这道闸门确实卡着。
+ */
+const gateBlockHint: Record<string, { text: string; view: View; params?: RouteState }> = {
+  projects: { text: "年度项目池需冻结", view: "projectInput", params: { section: "projectTable" } },
+  people: { text: "人员版本需确认", view: "peopleInput" },
+  rules: { text: "检查口径需补全", view: "rulesInput", params: { section: "ruleIssues" } },
+  calendar: { text: "节假日安排需维护", view: "readiness", params: { section: "prepSummary" } }
+};
+
+export type ReleaseStatus = {
+  className: string;
+  disabled: boolean;
+  label: string;
+  /** 完整原因，放在按钮的 title 上，不占按钮文案。 */
+  detail?: string;
+  /** 未通过时的落点。没有落点的情况不给，避免点了没反应。 */
+  target?: { view: View; params: RouteState };
+};
+
+export const releaseStatus = (run: SchedulingRun, planning: PlanningYearWorkspace): ReleaseStatus => {
   if (!planning.canGenerateOfficial) {
+    // 只说第一道没过的闸门。四道全列会让按钮变成一段话，而处理本来就要一道一道来。
+    const blocking = planning.readiness.find((gate) => !gate.passed);
+    const hint = blocking ? gateBlockHint[blocking.key] : undefined;
     return {
       className: "danger",
       disabled: true,
-      label: "暂不可发布：准备闸门未通过"
+      label: hint ? `暂不可发布：${hint.text}` : "暂不可发布：准备闸门未通过",
+      detail: blocking?.summary,
+      target: hint ? { view: hint.view, params: hint.params ?? {} } : undefined
     };
   }
   if (!run.audit.publishable) {
+    // publishable 只看 ruleGap 和硬冲突。四道闸门都过时 ruleGap 必为 0
+    // （规则闸门本身就要求它为 0），所以这里实际只会由时间冲突触发；
+    // ruleGap 那一支是防御性的，保留但不写死成「检查口径」——
+    // audit.ruleGap 把项目数据缺口也算在内，说成口径问题会把人带错地方，
+    // 因此指回发布前待办，那份清单按类型分得准。
+    if (run.audit.hardConflicts) {
+      return {
+        className: "danger",
+        disabled: true,
+        label: "暂不可发布：存在时间冲突",
+        detail: `${run.audit.hardConflicts} 处时间冲突需要处理`,
+        target: { view: "schedule", params: { filter: "issues", section: "scheduleMatrix" } }
+      };
+    }
     return {
       className: "danger",
       disabled: true,
-      label: "暂不可发布：待处理未清零"
+      label: "暂不可发布：仍有阻断项",
+      detail: `${run.audit.ruleGap} 个项目的检查口径或基础数据待补齐`,
+      target: { view: "readiness", params: {} }
     };
   }
   if (run.audit.pendingManual) {
     return {
       className: "warn",
       disabled: false,
-      label: "可发布但有待人工提示"
+      label: "可发布但有待人工提示",
+      detail: `${run.audit.pendingManual} 项待人工确认，不阻断发布`
     };
   }
   return {

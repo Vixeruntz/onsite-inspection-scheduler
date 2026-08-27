@@ -1,0 +1,65 @@
+{
+  "charts": [
+    {
+      "type": "line",
+      "title": "开发者 AI 工具采用率与信任度（2023–2025）",
+      "x": ["2023", "2024", "2025"],
+      "series": [
+        {"name": "使用或计划使用", "data": [70, 76, 84]},
+        {"name": "信任 AI 输出", "data": [42, 40, 29]}
+      ],
+      "ylabel": "占比",
+      "percent": true,
+      "ylim": [0, 100],
+      "source": "数据来源：Stack Overflow 年度开发者调查（2023–2025），口径为受访开发者中“使用或计划使用 AI 工具”与“信任 AI 输出”的占比，统计截止 2025 年度调查期。",
+      "source_url": "https://survey.stackoverflow.co/2025/ai",
+      "output": "charts/adoption_trust.png"
+    },
+    {
+      "type": "barh",
+      "title": "SWE-bench Verified 前列模型得分（截至 2026-06）",
+      "x": ["GPT-5.3 Codex", "Claude Opus 4.8", "Claude Fable 5", "Claude Mythos 5"],
+      "series": [{"name": "得分", "data": [85.0, 88.6, 95.0, 95.5]}],
+      "source": "数据来源：SWE-bench Verified 公开榜单（500 道人工复核任务，单位 %），统计截止 2026-06。",
+      "source_url": "https://www.swebench.com/",
+      "output": "charts/swebench.png"
+    },
+    {
+      "type": "bar",
+      "title": "主流产品企业功能覆盖项数（六项口径，截至 2026-06）",
+      "x": ["Copilot", "Claude Code", "Cursor", "Codex", "开源方案"],
+      "series": [{"name": "覆盖项数", "data": [6, 5, 4, 4, 2]}],
+      "ylabel": "覆盖项数（满分 6）",
+      "ylim": [0, 6.6],
+      "value_labels": true,
+      "source": "口径：SSO/审计日志/数据驻留/训练豁免/IP 赔偿/私有部署 六项，公开文档宣称支持即计 1 项；本报告整理（示例判定），统计截止 2026-06。",
+      "source_url": "https://owasp.org/www-project-top-10-for-large-language-model-applications/",
+      "output": "charts/enterprise_features.png"
+    },
+    {
+      "type": "bar",
+      "title": "企业档名义定价对比（美元/席位/月，截至 2026-06）",
+      "x": ["Copilot Business", "Claude Code Teams(年付)", "Copilot Enterprise", "Cursor Business"],
+      "series": [{"name": "定价", "data": [19, 20, 39, 40]}],
+      "ylabel": "美元/席位/月",
+      "value_labels": true,
+      "source": "数据来源：各厂商公开定价页（名义标价，实际合同价以报价为准；Claude Code 另含按量部分），统计截止 2026-06。",
+      "source_url": "https://github.com/features/copilot",
+      "output": "charts/pricing.png"
+    },
+    {
+      "type": "line",
+      "title": "不同团队规模下的年度席位成本（仅订阅项，美元）",
+      "x": ["50 席", "100 席", "200 席", "500 席"],
+      "series": [
+        {"name": "Copilot Business ($19)", "data": [11400, 22800, 45600, 114000]},
+        {"name": "Claude Code Teams ($20 年付)", "data": [12000, 24000, 48000, 120000]},
+        {"name": "Cursor Business ($40)", "data": [24000, 48000, 96000, 240000]}
+      ],
+      "ylabel": "年度订阅成本（美元）",
+      "source": "测算口径：名义席位价 × 12 月 × 席位数，不含按量费用与治理成本（见正文 6.2 TCO 公式），定价截止 2026-06。",
+      "source_url": "https://www.anthropic.com/claude-code",
+      "output": "charts/cost_scale.png"
+    }
+  ]
+}

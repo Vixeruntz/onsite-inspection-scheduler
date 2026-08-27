@@ -1,0 +1,26 @@
+# industry-research-zh —— 锁定版本（在 Python 3.12–3.14 上验证可用）
+# 这些是 Python 依赖；WeasyPrint 还需要 Pango/Cairo 等【系统库】，由 setup.sh / Dockerfile 安装。
+#
+# 安装：pip install -r requirements.txt
+# 若某平台缺少对应版本的预编译 wheel，可适度放宽下面的精确版本（== 改为 >=）。
+
+# —— 出 PDF ——
+weasyprint==69.0          # 中文 Markdown→HTML→PDF 渲染引擎（依赖系统 Pango/Cairo）
+pydyf==0.12.1             # WeasyPrint 的 PDF 低层写出库，对版本较敏感，一并锁定
+
+# —— Markdown → HTML ——
+Markdown==3.10.2          # 核心转换；用到 tables/toc/attr_list/footnotes/def_list 等内置扩展
+pymdown-extensions==10.21.3  # 补充扩展（tilde/caret 等排版增强）
+
+# —— 出图 ——
+matplotlib==3.10.9        # 数据图表（中文标签不乱码）
+
+# —— 二者共同依赖 / 脚本用到 ——
+Pillow==12.2.0            # matplotlib 出 PNG
+fonttools==4.63.0         # 读取字体真实族名/字重（build_report 注入 @font-face 时用）
+
+# —— 可选数据源：Tavily（scripts/tavily_search.py 用）——
+# 「数据源获取」是可选项：不配置 TAVILY_API_KEY 也能用本技能（改用环境中可用的联网能力）。
+# 但既然要支持 Tavily，就把官方 SDK 一并装上，运行 setup.sh / docker build 时随之安装。
+# 若完全不打算用 Tavily，可删除下面这行（会连带省去 httpx/requests/tiktoken 等传递依赖）。
+tavily-python==0.7.25

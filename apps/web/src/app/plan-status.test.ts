@@ -1,6 +1,6 @@
 import type { PublishIssue, PublishIssueKind, Task } from "@inspection/domain";
 import { describe, expect, it } from "vitest";
-import { buildReleaseTodos, issuesByProject, matrixTaskStatusLabel, projectTodoSummary, releaseTodoFromIssue } from "./plan-status";
+import { buildReleaseTodos, issuesByProject, matrixTaskStatusLabel, projectTodoSummary, releaseStatus, releaseTodoFromIssue } from "./plan-status";
 
 /**
  * 发布前待办的两条业务约束：
@@ -160,5 +160,57 @@ describe("projectTodoSummary", () => {
     const byProject = issuesByProject(board);
     expect(byProject.get("P-1")).toHaveLength(1);
     expect(byProject.get("P-2")).toHaveLength(1);
+  });
+});
+
+describe("releaseStatus", () => {
+  const gate = (key: string, passed: boolean, summary = "") => ({ key, label: key, status: passed ? "ready" : "needs_attention", passed, summary, issues: [], updatedAt: "" });
+  const planning = (gates: ReturnType<typeof gate>[]) =>
+    ({ canGenerateOfficial: gates.every((g) => g.passed), readiness: gates }) as never;
+  // publishable 在引擎里是算出来的（audit.ts），夹具照同一条式子给，
+  // 否则会造出现实中不存在的组合，测出来的结论也就不作数。
+  const run = (audit: Partial<{ ruleGap: number; hardConflicts: number; pendingManual: number }>) => {
+    const merged = { ruleGap: 0, hardConflicts: 0, pendingManual: 0, ...audit };
+    return { audit: { ...merged, publishable: merged.ruleGap === 0 && merged.hardConflicts === 0 } } as never;
+  };
+  const allPassed = [gate("projects", true), gate("people", true), gate("rules", true), gate("calendar", true)];
+
+  it("闸门没过时说出是哪一道，并给出可点的落点", () => {
+    const status = releaseStatus(
+      run({}),
+      planning([gate("projects", false, "年度项目池尚未冻结"), gate("people", true), gate("rules", true), gate("calendar", true)])
+    );
+    expect(status.label).toBe("暂不可发布：年度项目池需冻结");
+    expect(status.target?.view).toBe("projectInput");
+    expect(status.detail).toBe("年度项目池尚未冻结");
+  });
+
+  it("节假日闸门没过也要说清楚——它此前在界面上完全不可见", () => {
+    const status = releaseStatus(run({}), planning([gate("projects", true), gate("people", true), gate("rules", true), gate("calendar", false)]));
+    expect(status.label).toBe("暂不可发布：节假日安排需维护");
+    expect(status.target?.view).toBe("readiness");
+  });
+
+  it("待人工项不阻断发布：按钮可点，且明说不阻断", () => {
+    const status = releaseStatus(run({ pendingManual: 17 }), planning(allPassed));
+    expect(status.disabled).toBe(false);
+    expect(status.label).toBe("可发布但有待人工提示");
+    expect(status.detail).toContain("不阻断发布");
+  });
+
+  it("时间冲突落到排期矩阵，而不是笼统说闸门未过", () => {
+    const status = releaseStatus(run({ hardConflicts: 2 }), planning(allPassed));
+    expect(status.label).toBe("暂不可发布：存在时间冲突");
+    expect(status.target?.params).toMatchObject({ filter: "issues" });
+  });
+
+  it("ruleGap 兜底不写成「检查口径」——它把项目数据缺口也算在内", () => {
+    const status = releaseStatus(run({ ruleGap: 1 }), planning(allPassed));
+    expect(status.label).toBe("暂不可发布：仍有阻断项");
+    expect(status.detail).toContain("基础数据");
+  });
+
+  it("全部就绪时才说可正式发布", () => {
+    expect(releaseStatus(run({}), planning(allPassed)).label).toBe("可正式发布");
   });
 });

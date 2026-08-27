@@ -1,0 +1,252 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<title><!--META_TITLE--></title>
+<style>
+/* ============================================================
+   industry-research-zh · 中文专业研究报告排版模板
+   由 scripts/build_report.py 注入 <!--FONT_FACE--> 等占位符后，
+   交给 WeasyPrint 渲染为 PDF。
+   字体一律以 CJK 字体兜底，确保不出现“豆腐块”。
+   ============================================================ */
+
+/* —— 内置 CJK 字体（绝对 file:// 路径由 build_report.py 动态注入）—— */
+<!--FONT_FACE-->
+
+/* —— 全局字体栈：内置 Noto 优先，再退到系统 CJK 字体 —— */
+:root{
+  --cjk: "Noto Sans CJK SC","Source Han Sans SC","Source Han Sans CN",
+         "PingFang SC","Microsoft YaHei","WenQuanYi Zen Hei","Heiti SC",sans-serif;
+  --ink:#1f2d3d;        /* 正文主色 */
+  --ink-soft:#44535f;   /* 次级文字 */
+  --accent:#1f3a5f;     /* 主题蓝 */
+  --accent2:#2e6f95;    /* 辅助蓝 */
+  --rule:#d7dde3;       /* 分隔线 */
+  --stripe:#f4f7fa;     /* 斑马纹 */
+  --muted:#8a97a3;
+}
+
+/* ============================ 页面 ============================ */
+@page{
+  size:A4;
+  margin:2.3cm 1.9cm 2.0cm 1.9cm;
+  @top-left{
+    content:"<!--RUNNING_TITLE-->";
+    font-family:var(--cjk); font-size:8pt; color:var(--muted);
+    vertical-align:bottom; padding-bottom:3pt;
+  }
+  @top-right{
+    content:string(chapter);
+    font-family:var(--cjk); font-size:8pt; color:var(--muted);
+    vertical-align:bottom; padding-bottom:3pt;
+  }
+  @bottom-center{
+    content:"— " counter(page) " —";
+    font-family:var(--cjk); font-size:9pt; color:var(--muted);
+    vertical-align:top; padding-top:4pt;
+  }
+}
+/* 封面：无页眉页脚、四周留白收紧 */
+@page cover{
+  margin:0;
+  @top-left{content:none}@top-right{content:none}@bottom-center{content:none}
+}
+/* 目录页：页脚沿用默认页码样式，页眉只留报告名 */
+@page frontmatter{
+  @top-right{content:none}
+}
+
+html{font-size:10.8pt;}
+body{
+  font-family:var(--cjk);
+  color:var(--ink);
+  line-height:1.75;
+  margin:0; padding:0;
+  text-align:justify;
+  hyphens:none;
+}
+
+/* ============================ 封面 ============================ */
+.cover{
+  page:cover;
+  break-after:page;
+  height:100vh;
+  position:relative;
+  box-sizing:border-box;
+  padding:0;
+  color:var(--ink);
+}
+.cover .band{
+  position:absolute; top:0; left:0; right:0; height:5.2cm;
+  background:linear-gradient(135deg,var(--accent) 0%,var(--accent2) 100%);
+}
+.cover .band .kicker{
+  position:absolute; left:1.9cm; bottom:0.9cm;
+  color:#cfe0ee; font-size:11pt; letter-spacing:.35em;
+}
+.cover .body{
+  position:absolute; left:1.9cm; right:1.9cm; top:7.4cm;
+}
+.cover h1.title{
+  font-size:30pt; font-weight:700; line-height:1.32; color:var(--accent);
+  margin:0 0 .5cm 0; padding:0; border:none;
+}
+.cover .subtitle{
+  font-size:14.5pt; color:var(--ink-soft); font-weight:400; line-height:1.6;
+  margin-bottom:1.1cm;
+}
+.cover .divider{height:3px;width:3.4cm;background:var(--accent2);margin:0 0 1.1cm 0;}
+.cover .meta{font-size:11pt;color:var(--ink-soft);line-height:2.0;}
+.cover .meta b{color:var(--ink);font-weight:700;display:inline-block;min-width:5.4em;}
+.cover .footnote{
+  position:absolute; left:1.9cm; right:1.9cm; bottom:1.4cm;
+  font-size:9pt; color:var(--muted); border-top:1px solid var(--rule); padding-top:8pt;
+}
+
+/* ============================ 目录 ============================ */
+.toc{
+  page:frontmatter;
+  break-after:page;
+}
+.toc h2.toc-title{
+  font-size:18pt; color:var(--accent); border:none; margin:0 0 .8cm 0;
+  padding-bottom:.25cm; border-bottom:2px solid var(--accent);
+}
+.toc ul{list-style:none;margin:0;padding:0;}
+.toc li{margin:0;padding:0;}
+.toc a{
+  display:block; text-decoration:none; color:var(--ink);
+  padding:.30em 0; border-bottom:1px dotted #cfd6dd;
+}
+.toc a::after{
+  content:target-counter(attr(href),page);
+  float:right; color:var(--ink-soft); font-variant-numeric:tabular-nums;
+}
+.toc .lvl1 a{font-weight:700;color:var(--accent);}
+.toc .lvl2 a{padding-left:1.5em;font-size:.96em;color:var(--ink-soft);font-weight:400;border-bottom-style:none;}
+.toc .lvl2{margin-bottom:.05em;}
+
+/* ============================ 正文 ============================ */
+main>h1:first-of-type{break-before:avoid;}
+
+h1{
+  font-size:18.5pt; color:var(--accent); font-weight:700;
+  break-before:page; break-after:avoid;
+  margin:0 0 .55cm 0; padding-bottom:.22cm;
+  border-bottom:2px solid var(--accent);
+  string-set:chapter content();
+}
+h2{
+  font-size:14.5pt; color:var(--accent2); font-weight:700;
+  break-after:avoid; margin:.85cm 0 .35cm 0;
+  padding-left:.34cm; border-left:4px solid var(--accent2);
+}
+h3{
+  font-size:12.5pt; color:var(--ink); font-weight:700;
+  break-after:avoid; margin:.6cm 0 .25cm 0;
+}
+h4{font-size:11pt;color:var(--ink-soft);font-weight:700;margin:.5cm 0 .2cm 0;break-after:avoid;}
+p{margin:.32em 0;orphans:2;widows:2;}
+
+a{color:var(--accent2);text-decoration:none;}
+
+/* 引用编号 [1] —— 上标蓝色，便于阅读 */
+sup.cite,a.cite{color:var(--accent2);font-weight:700;}
+
+ul,ol{margin:.3em 0 .3em 0;padding-left:1.5em;}
+li{margin:.12em 0;}
+
+strong,b{font-weight:700;color:var(--ink);}
+
+/* —— 信息框 / 数据口径注（blockquote）—— */
+blockquote{
+  margin:.5cm 0; padding:.32cm .55cm;
+  background:#eef3f8; border-left:4px solid var(--accent2);
+  color:var(--ink-soft); font-size:.96em; break-inside:avoid;
+}
+blockquote p{margin:.15em 0;}
+
+/* ============================ 表格 ============================ */
+table{
+  width:100%; border-collapse:collapse; margin:.5cm 0;
+  font-size:9.8pt; break-inside:auto;
+}
+thead{display:table-header-group;}           /* 跨页时表头自动重复 */
+tr{break-inside:avoid;}
+th{
+  background:var(--accent); color:#fff; font-weight:700;
+  text-align:left; padding:6pt 8pt; border:none; vertical-align:middle;
+}
+td{
+  padding:5pt 8pt; border-bottom:1px solid var(--rule);
+  vertical-align:top; color:var(--ink);
+}
+tbody tr:nth-child(even){background:var(--stripe);}   /* 斑马纹 */
+table caption{
+  caption-side:top; text-align:left; font-size:9.5pt; color:var(--ink-soft);
+  font-weight:700; padding:0 0 4pt 0;
+}
+
+/* ============================ 图表 ============================ */
+figure{margin:.6cm 0;text-align:center;break-inside:avoid;}
+figure img{max-width:100%;height:auto;}
+figcaption{
+  font-size:9.2pt; color:var(--ink-soft); margin-top:5pt;
+  text-align:center;
+}
+figcaption a,a.fig-src{color:var(--accent2);text-decoration:none;}  /* 图注里的“数据来源↗”超链接 */
+img{max-width:100%;}
+
+/* ============================ 代码 ============================ */
+pre{
+  background:#f6f8fa; border:1px solid var(--rule); border-radius:4px;
+  padding:.35cm .5cm; font-size:9pt; overflow:hidden; white-space:pre-wrap;
+  break-inside:avoid; line-height:1.5;
+}
+code{
+  font-family:"SFMono-Regular",Consolas,"Noto Sans Mono CJK SC",monospace;
+  font-size:.92em; background:#eef1f4; padding:.05em .3em; border-radius:3px;
+}
+pre code{background:none;padding:0;}
+
+hr{border:none;border-top:1px solid var(--rule);margin:.7cm 0;}
+
+/* —— 参考来源区块（建议作者给该章节加 {.references}）—— */
+.references ol{padding-left:1.8em;}
+.references li{margin:.2em 0;font-size:9.6pt;color:var(--ink-soft);line-height:1.6;break-inside:avoid;text-align:left;}
+.references a{word-break:break-all;}
+
+/* 防止标题孤行 */
+h1,h2,h3,h4{break-inside:avoid;}
+</style>
+</head>
+<body>
+
+<!-- ============== 封面 ============== -->
+<section class="cover">
+  <div class="band"><div class="kicker">行业研究报告 · INDUSTRY RESEARCH</div></div>
+  <div class="body">
+    <h1 class="title"><!--COVER_TITLE--></h1>
+    <div class="subtitle"><!--COVER_SUBTITLE--></div>
+    <div class="divider"></div>
+    <div class="meta"><!--COVER_META--></div>
+  </div>
+  <div class="footnote"><!--COVER_FOOTNOTE--></div>
+</section>
+
+<!-- ============== 目录 ============== -->
+<nav class="toc">
+  <h2 class="toc-title">目　录</h2>
+  <ul>
+<!--TOC-->
+  </ul>
+</nav>
+
+<!-- ============== 正文 ============== -->
+<main>
+<!--CONTENT-->
+</main>
+
+</body>
+</html>

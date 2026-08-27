@@ -30,18 +30,21 @@ export function ViewAction({
   params,
   onNavigate,
   className = "button",
+  title,
   children
 }: {
   view: View;
   params?: RouteState;
   onNavigate: (view: View, params?: RouteState) => void;
   className?: string;
+  title?: string;
   children: React.ReactNode;
 }) {
   return (
     <a
       className={className}
       href={viewHref(view, params)}
+      title={title}
       onClick={(event) => {
         event.preventDefault();
         onNavigate(view, params);

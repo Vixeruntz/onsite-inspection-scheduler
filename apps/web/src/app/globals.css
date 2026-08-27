@@ -236,11 +236,44 @@ button {
   padding: 16px;
 }
 
+/*
+  发布指标按「挡不挡得住发布」分两组。组标题是这里的主角：
+  四个数字并排时，业务会把不阻断的「待人工」也当成阻断原因。
+*/
+.publish-metric-groups {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 10px 20px;
+  margin-top: 12px;
+}
+
+.publish-metric-group {
+  display: grid;
+  gap: 5px;
+}
+
+.publish-metric-group-label {
+  font-size: 12px;
+  color: var(--muted);
+  letter-spacing: 0.02em;
+}
+
 .publish-metrics {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
-  margin-top: 12px;
+}
+
+.publish-metric-groups .publish-metrics {
+  margin-top: 0;
+}
+
+/* 节假日闸门没有维护页，卡片用一句说明代替按钮，避免给出点了没用的入口。 */
+.prep-card-note {
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--muted);
 }
 
 .publish-metrics span {

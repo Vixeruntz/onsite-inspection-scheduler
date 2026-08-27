@@ -159,27 +159,38 @@ function PreparationSummaryPanel({
   onNavigate: (view: View, params?: RouteState) => void;
 }) {
   const completeCount = projects.filter(projectInfoComplete).length;
-  const ruleGate = planning.readiness[2]!;
-  const cards = [
-    {
+
+  /*
+    卡片按闸门实际条数渲染。原先这里硬编码取 readiness[0][1][2]，
+    而闸门在 A2 时已经加到四道——第四道「节假日安排」于是从界面上彻底消失：
+    它会挡住发布，却没有任何地方显示它挡着，报错还让人去一个不存在的页面。
+
+    节假日没有 view：全系统没有维护节假日的界面，数据硬编码在 calendar.ts 里，
+    目前只登记了 2026。这里如实呈现，不给一个点了没用的「维护」按钮。
+  */
+  const cardMeta: Record<string, { title: string; view?: View; facts: string[]; note?: string }> = {
+    projects: {
       title: "项目",
-      gate: planning.readiness[0]!,
-      view: "projectInput" as View,
+      view: "projectInput",
       facts: [`${planning.projectBatch.dataRows} 条`, `${tagCoverage.projectTagCoverageRate}% 标签`, planning.activeSnapshotId ? "已冻结" : "待冻结"]
     },
-    {
+    people: {
       title: "人员",
-      gate: planning.readiness[1]!,
-      view: "peopleInput" as View,
+      view: "peopleInput",
       facts: [`${planning.rosterVersion.activePeople}/${planning.rosterVersion.totalPeople} 人`, `${tagCoverage.personRelationshipCoverageRate}% 关系`, poolLabels[planning.rosterVersion.poolMode]]
     },
-    {
+    rules: {
       title: "规则",
-      gate: ruleGate,
-      view: "rulesInput" as View,
+      view: "rulesInput",
       facts: [`${planning.ruleReport.coverageRate}% 覆盖`, `${planning.ruleReport.ruleGap} 待补`, ruleSetBusinessLabel(planning.ruleReport.rulesetVersion)]
+    },
+    calendar: {
+      title: "节假日",
+      facts: [`${planning.year} 年`],
+      note: "暂不支持自助维护，需联系系统管理员补充该年度的法定节假日与调休"
     }
-  ];
+  };
+  const cards = planning.readiness.map((gate) => ({ gate, ...(cardMeta[gate.key] ?? { title: gate.label, facts: [] }) }));
 
   return (
     <section className="panel prep-summary">
@@ -200,10 +211,14 @@ function PreparationSummaryPanel({
             <div className="classification-list">
               {card.facts.map((fact) => <span key={fact}>{fact}</span>)}
             </div>
-            <ViewAction view={card.view} onNavigate={onNavigate} className="button compact-button">
-              维护
-              <ChevronRight size={14} />
-            </ViewAction>
+            {card.view ? (
+              <ViewAction view={card.view} onNavigate={onNavigate} className="button compact-button">
+                维护
+                <ChevronRight size={14} />
+              </ViewAction>
+            ) : (
+              <span className="prep-card-note">{card.note}</span>
+            )}
           </div>
         ))}
       </div>
@@ -256,12 +271,38 @@ function ReadinessCenter({
       <section className="readiness-hero publish-hero">
         <div>
           <h2>{officialStatus.label}</h2>
-          <p>{planning.periodLabel} · 先清阻断，再确认待人工，最后生成正式排期。</p>
-          <div className="publish-metrics">
-            <MetricAction href={viewHref("rulesInput", { section: "ruleIssues" })} label="规则阻断" onClick={(event) => { event.preventDefault(); onNavigate("rulesInput", { section: "ruleIssues" }); }} tone={run.audit.ruleGap ? "bad" : "good"} value={run.audit.ruleGap} />
-            <MetricAction href={viewHref("schedule", { filter: "manual", section: "manualQueue" })} label="待人工" onClick={(event) => { event.preventDefault(); onNavigate("schedule", { filter: "manual", section: "manualQueue" }); }} tone={run.audit.pendingManual ? "warn" : "good"} value={run.audit.pendingManual} />
-            <MetricAction href={viewHref("schedule", { filter: "issues", section: "scheduleMatrix" })} label="时间冲突" onClick={(event) => { event.preventDefault(); onNavigate("schedule", { filter: "issues", section: "scheduleMatrix" }); }} tone={run.audit.hardConflicts ? "bad" : "good"} value={run.audit.hardConflicts} />
-            <MetricAction href={viewHref("readiness", { section: "prepSummary" })} label="准备项" onClick={(event) => { event.preventDefault(); navigatePrepSummary(); }} tone={passedCount === 3 ? "good" : "warn"} value={`${passedCount}/3`} />
+          <p>{planning.periodLabel} · 先清阻断项才能发布；待人工项可在发布前后逐条确认，不挡发布。</p>
+          {/*
+            这四个数字曾经并排、同样式，其中只有「待人工」不阻断发布。
+            实测下来业务会把它当成阻断原因：看到「待人工 17」和「暂不可发布」，
+            自然认为处理完就能发，处理完却发现按钮纹丝不动。
+            所以按「挡不挡得住发布」分两组，并把这件事直接写在标题上。
+          */}
+          <div className="publish-metric-groups">
+            <div className="publish-metric-group">
+              <span className="publish-metric-group-label">阻断发布</span>
+              <div className="publish-metrics">
+                {/*
+                  这里曾经只有一个「规则阻断」，取自 audit.ruleGap——而它把
+                  RULE_GAP（真·口径没量化）和 P*（项目数据缺口）算在一起，
+                  链接却统一指向规则维护页。于是 T14 缺「集团旗下存量客户数」
+                  这种数据缺口，会显示成「规则阻断」并把人带到规则页，那里无事可做。
+                  改用 IssueBoard 的分类：它本来就把两者分开，落点也各自正确。
+                */}
+                <MetricAction href={viewHref("rulesInput", { section: "ruleIssues" })} label="待补检查口径" onClick={(event) => { event.preventDefault(); onNavigate("rulesInput", { section: "ruleIssues" }); }} tone={issueBoard.summary.rule_gap ? "bad" : "good"} value={issueBoard.summary.rule_gap} />
+                <MetricAction href={viewHref("projectInput", { section: "projectTable" })} label="待补客户数据" onClick={(event) => { event.preventDefault(); onNavigate("projectInput", { section: "projectTable" }); }} tone={issueBoard.summary.project_data_gap ? "bad" : "good"} value={issueBoard.summary.project_data_gap} />
+                <MetricAction href={viewHref("schedule", { filter: "issues", section: "scheduleMatrix" })} label="时间冲突" onClick={(event) => { event.preventDefault(); onNavigate("schedule", { filter: "issues", section: "scheduleMatrix" }); }} tone={run.audit.hardConflicts ? "bad" : "good"} value={run.audit.hardConflicts} />
+                {/* 分母取闸门实际条数。原先写死 3，而闸门早已是 4 道，
+                    3/4 通过时会显示成绿色的「3/3」——正是这个假绿灯把人引向了错误的方向。 */}
+                <MetricAction href={viewHref("readiness", { section: "prepSummary" })} label="准备项" onClick={(event) => { event.preventDefault(); navigatePrepSummary(); }} tone={passedCount === planning.readiness.length ? "good" : "warn"} value={`${passedCount}/${planning.readiness.length}`} />
+              </div>
+            </div>
+            <div className="publish-metric-group">
+              <span className="publish-metric-group-label">不阻断发布</span>
+              <div className="publish-metrics">
+                <MetricAction href={viewHref("schedule", { filter: "manual", section: "manualQueue" })} label="待人工" title="需要业务人员逐条确认，但不影响正式发布" onClick={(event) => { event.preventDefault(); onNavigate("schedule", { filter: "manual", section: "manualQueue" }); }} tone={run.audit.pendingManual ? "warn" : "good"} value={run.audit.pendingManual} />
+              </div>
+            </div>
           </div>
         </div>
         <div className="hero-actions">
@@ -297,10 +338,25 @@ function ReadinessCenter({
               查看排期
             </button>
           )}
-          <button className={`button ${officialStatus.className}`} disabled={officialStatus.disabled}>
-            <ShieldCheck size={15} />
-            {officialStatus.label}
-          </button>
+          {/* 不可发布时，按钮本身就是去处理的入口——原先它只是个禁用的死按钮，
+              说了「准备闸门未通过」却不说是哪一道、也去不了任何地方。 */}
+          {officialStatus.target ? (
+            <ViewAction
+              view={officialStatus.target.view}
+              params={officialStatus.target.params}
+              onNavigate={onNavigate}
+              className={`button ${officialStatus.className}`}
+              title={officialStatus.detail}
+            >
+              <ShieldCheck size={15} />
+              {officialStatus.label}
+            </ViewAction>
+          ) : (
+            <button className={`button ${officialStatus.className}`} disabled={officialStatus.disabled} title={officialStatus.detail}>
+              <ShieldCheck size={15} />
+              {officialStatus.label}
+            </button>
+          )}
         </div>
       </section>
 
@@ -716,10 +772,26 @@ export default function Home() {
               <PanelLeft size={15} />
               查看方案
             </button>
-            <button className={`button ${officialStatus.className}`} disabled={officialStatus.disabled}>
-              <ShieldCheck size={15} />
-              {officialStatus.label}
-            </button>
+            {/* 顶栏这颗按钮每一页都在，是业务最常看到的发布状态。
+                不可发布时它必须能直接去处理——原先它是禁用的，只说「准备闸门未通过」，
+                看到的人站在排期页，既不知道是哪一道闸门，也无处可去。 */}
+            {officialStatus.target ? (
+              <ViewAction
+                view={officialStatus.target.view}
+                params={officialStatus.target.params}
+                onNavigate={navigateTo}
+                className={`button ${officialStatus.className}`}
+                title={officialStatus.detail}
+              >
+                <ShieldCheck size={15} />
+                {officialStatus.label}
+              </ViewAction>
+            ) : (
+              <button className={`button ${officialStatus.className}`} disabled={officialStatus.disabled} title={officialStatus.detail}>
+                <ShieldCheck size={15} />
+                {officialStatus.label}
+              </button>
+            )}
           </div>
         </div>
 
