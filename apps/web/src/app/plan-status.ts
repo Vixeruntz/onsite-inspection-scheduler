@@ -91,14 +91,14 @@ export const taskBusinessReason = (run: SchedulingRun, task: Task | null) => {
  * 闸门的 summary 是完整句子（例：「项目已维护，需重新冻结年度项目池」），
  * 适合放 title 提示，但太长不适合当按钮文案，所以这里另给一句短的。
  *
- * 节假日没有 view：全系统没有维护节假日的界面，硬编码在 calendar.ts 里。
- * 与其给一个点了没用的落点，不如如实指回准备状态、让人看到这道闸门确实卡着。
+ * 节假日指向首页准备区的节假日小节——那是录入的地方。这道闸门此前在界面上
+ * 完全不可见，报错却让人「去年度准备补充」，而那个地方并不存在。
  */
 const gateBlockHint: Record<string, { text: string; view: View; params?: RouteState }> = {
   projects: { text: "年度项目池需冻结", view: "projectInput", params: { section: "projectTable" } },
   people: { text: "人员版本需确认", view: "peopleInput" },
   rules: { text: "检查口径需补全", view: "rulesInput", params: { section: "ruleIssues" } },
-  calendar: { text: "节假日安排需维护", view: "readiness", params: { section: "prepSummary" } }
+  calendar: { text: "节假日安排需维护", view: "readiness", params: { section: "holidayCalendar" } }
 };
 
 export type ReleaseStatus = {

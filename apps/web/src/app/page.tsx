@@ -67,6 +67,7 @@ import {
 import { ArchiveView, ExportView } from "./views/archive-export-views";
 import { TasksView } from "./views/capacity-views";
 import { PeopleInputView } from "./views/people-input-view";
+import { HolidayCalendarPanel } from "./views/holiday-calendar-panel";
 import { ProjectInputView } from "./views/project-input-view";
 import { RulesInputView } from "./views/rules-input-view";
 import { ScheduleView } from "./views/schedule-view";
@@ -165,10 +166,9 @@ function PreparationSummaryPanel({
     而闸门在 A2 时已经加到四道——第四道「节假日安排」于是从界面上彻底消失：
     它会挡住发布，却没有任何地方显示它挡着，报错还让人去一个不存在的页面。
 
-    节假日没有 view：全系统没有维护节假日的界面，数据硬编码在 calendar.ts 里，
-    目前只登记了 2026。这里如实呈现，不给一个点了没用的「维护」按钮。
+    节假日的「维护」落在本页下方的节假日小节，不跳走。
   */
-  const cardMeta: Record<string, { title: string; view?: View; facts: string[]; note?: string }> = {
+  const cardMeta: Record<string, { title: string; view?: View; params?: RouteState; facts: string[]; note?: string }> = {
     projects: {
       title: "项目",
       view: "projectInput",
@@ -186,8 +186,10 @@ function PreparationSummaryPanel({
     },
     calendar: {
       title: "节假日",
-      facts: [`${planning.year} 年`],
-      note: "暂不支持自助维护，需联系系统管理员补充该年度的法定节假日与调休"
+      // 落在本页自己的节假日小节，不跳走——它就是这一页的一部分。
+      view: "readiness",
+      params: { section: "holidayCalendar" } as RouteState,
+      facts: [`${planning.year} 年`]
     }
   };
   const cards = planning.readiness.map((gate) => ({ gate, ...(cardMeta[gate.key] ?? { title: gate.label, facts: [] }) }));
@@ -212,7 +214,7 @@ function PreparationSummaryPanel({
               {card.facts.map((fact) => <span key={fact}>{fact}</span>)}
             </div>
             {card.view ? (
-              <ViewAction view={card.view} onNavigate={onNavigate} className="button compact-button">
+              <ViewAction view={card.view} params={card.params} onNavigate={onNavigate} className="button compact-button">
                 维护
                 <ChevronRight size={14} />
               </ViewAction>
@@ -237,7 +239,8 @@ function ReadinessCenter({
   routeState,
   generationBusy,
   onGenerateOfficial,
-  onNavigate
+  onNavigate,
+  request
 }: {
   planning: PlanningYearWorkspace;
   run: SchedulingRun;
@@ -250,6 +253,7 @@ function ReadinessCenter({
   generationBusy: boolean;
   onGenerateOfficial: (planCycle: PlanCycle) => void;
   onNavigate: (view: View, params?: RouteState) => void;
+  request: <T = unknown>(path: string, options?: RequestInit) => Promise<T>;
 }) {
   const passedCount = planning.readiness.filter((gate) => gate.passed).length;
   const officialStatus = releaseStatus(run, planning);
@@ -257,6 +261,7 @@ function ReadinessCenter({
   const canGenerateOfficialRun = planning.canGenerateOfficial && run.audit.publishable;
   const canGeneratePlan = (planCycle: PlanCycle) => planCycle === "annual" ? canGenerateOfficialRun : planning.canGenerateSandbox;
   const prepSummaryRef = useRef<HTMLDivElement | null>(null);
+  const holidayRef = useRef<HTMLDivElement | null>(null);
   const navigatePrepSummary = () => {
     if (typeof window !== "undefined") {
       window.history.pushState(null, "", viewHref("readiness", { section: "prepSummary" }));
@@ -265,6 +270,7 @@ function ReadinessCenter({
   };
   useEffect(() => {
     if (routeState.section === "prepSummary") scrollToSectionElement(prepSummaryRef.current);
+    if (routeState.section === "holidayCalendar") scrollToSectionElement(holidayRef.current);
   }, [routeState.section]);
   return (
     <div className="readiness-layout">
@@ -363,6 +369,10 @@ function ReadinessCenter({
       <ReleaseTodoPanel issueBoard={issueBoard} onNavigate={onNavigate} />
       <div ref={prepSummaryRef}>
         <PreparationSummaryPanel planning={planning} projects={projects} people={people} tagCoverage={tagCoverage} onNavigate={onNavigate} />
+      </div>
+      {/* 节假日紧跟准备状态：它就是第四道准备闸门，而在此之前它在界面上没有任何位置。 */}
+      <div ref={holidayRef}>
+        <HolidayCalendarPanel planningYear={planning.year} request={request} />
       </div>
 
       <details className="context-panel">
@@ -808,6 +818,7 @@ export default function Home() {
             generationBusy={generationBusy}
             onGenerateOfficial={generateOfficialRun}
             onNavigate={navigateTo}
+            request={request}
           />
         ) : null}
         {view === "projectInput" ? (

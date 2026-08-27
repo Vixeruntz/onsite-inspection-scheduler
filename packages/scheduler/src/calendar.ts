@@ -99,6 +99,57 @@ export const listHolidayCalendarYears = supportedHolidayCalendarYears;
 
 export const hasHolidayCalendar = (year: number) => holidayCalendarsByYear.has(year);
 
+/**
+ * 可 JSON 序列化的日历形态。
+ *
+ * HolidayCalendar 里是 Set，JSON.stringify 会把 Set 变成 {}——日历会静默变空，
+ * 而排期照跑，只是把检查排进了法定节假日。所以进出快照一律走这两个函数，
+ * 不要直接序列化 HolidayCalendar。
+ */
+export type HolidayCalendarInput = {
+  year: number;
+  holidays: string[];
+  makeUpWorkdays: string[];
+};
+
+const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
+
+/** 逐条校验并归一：去空白、去重、排序，越界或格式不对的原样报出来。 */
+export const normalizeHolidayCalendarInput = (input: HolidayCalendarInput) => {
+  const invalid: string[] = [];
+  const clean = (values: string[]) => {
+    const kept = new Set<string>();
+    for (const raw of values) {
+      const value = raw.trim();
+      if (!value) continue;
+      // 既要格式对，也要真是个存在的日期（2026-02-30 格式对但不存在），
+      // 还要落在本年度内——录错年份是手工录入最常见的错。
+      const parsed = ISO_DATE.test(value) ? new Date(`${value}T00:00:00Z`) : null;
+      const wellFormed = parsed && !Number.isNaN(parsed.getTime()) && iso(new Date(`${value}T00:00:00`)) === value;
+      if (!wellFormed || Number(value.slice(0, 4)) !== input.year) {
+        invalid.push(value);
+        continue;
+      }
+      kept.add(value);
+    }
+    return [...kept].sort();
+  };
+  const holidays = clean(input.holidays);
+  const makeUpWorkdays = clean(input.makeUpWorkdays);
+  // 同一天既是节假日又是补班日，必然是录错了；放过去会让排期行为取决于判定顺序。
+  const overlap = holidays.filter((date) => makeUpWorkdays.includes(date));
+  return { year: input.year, holidays, makeUpWorkdays, invalid, overlap };
+};
+
+export const holidayCalendarToInput = (calendar: HolidayCalendar): HolidayCalendarInput => ({
+  year: calendar.year,
+  holidays: [...calendar.holidays].sort(),
+  makeUpWorkdays: [...calendar.makeUpWorkdays].sort()
+});
+
+export const listHolidayCalendars = (): HolidayCalendarInput[] =>
+  supportedHolidayCalendarYears().map((year) => holidayCalendarToInput(holidayCalendarsByYear.get(year)!));
+
 export const resolveHolidayCalendar = (year: number): HolidayCalendar => {
   const calendar = holidayCalendarsByYear.get(year);
   if (!calendar) throw new MissingHolidayCalendarError(year);

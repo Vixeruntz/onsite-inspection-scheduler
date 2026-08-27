@@ -62,7 +62,13 @@ import {
   syncPersonTags,
   syncProjectTags,
   tagsForScope,
-  validateTagLibrary
+  validateTagLibrary,
+  createHolidayCalendar,
+  listHolidayCalendars,
+  normalizeHolidayCalendarInput,
+  registerHolidayCalendar,
+  unregisterHolidayCalendar,
+  type HolidayCalendarInput
 } from "@inspection/scheduler";
 
 /**
@@ -118,6 +124,14 @@ type WorkspaceSnapshot = {
   latestRuleSimulation: RuleSimulationResult | null;
   latestRuleSuggestionBatch: RuleSuggestionBatch | null;
   runs: SchedulingRun[];
+  /**
+   * 人工录入的法定节假日。
+   *
+   * 必须进快照：日历原本只是 scheduler 里一个模块级的内存 Map，进程重启就没了。
+   * 少了某年日历，排期不会报错，只会把现场检查排进真实的法定节假日——
+   * 这正是这个仓库反复踩过的静默失败。老快照没有这个字段，按空数组处理。
+   */
+  holidayCalendars?: HolidayCalendarInput[];
 };
 
 export class WorkspaceService {
@@ -128,6 +142,8 @@ export class WorkspaceService {
   private projectBatchExpectedOnsiteTotal = this.workspace.planningYear.projectBatch.regressionBaseline.onsiteExpectedTotal;
   private projectBatchExpectedOffsiteTotal = this.workspace.planningYear.projectBatch.regressionBaseline.offsiteExpectedTotal;
   private tagLibrary: TagDefinition[] = [...defaultTagLibrary];
+  /** 人工录入过的年份。用来区分「代码内置的 2026」和「用户录的」，恢复快照时只重置后者。 */
+  private manualHolidayYears = new Set<number>();
   private projectFrozen = true;
   private rosterConfirmed = true;
   private snapshotVersion = 1;
@@ -269,7 +285,8 @@ export class WorkspaceService {
       ruleDrafts: cloneJson(this.listRuleDrafts()),
       latestRuleSimulation: cloneJson(this.latestRuleSimulation),
       latestRuleSuggestionBatch: cloneJson(this.latestRuleSuggestionBatch),
-      runs: cloneJson(this.listRuns())
+      runs: cloneJson(this.listRuns()),
+      holidayCalendars: listHolidayCalendars()
     };
   }
 
@@ -398,6 +415,23 @@ export class WorkspaceService {
     }));
     for (const run of [this.workspace.currentRun, this.workspace.asset7Run, this.ruleValidationRun].filter((item): item is SchedulingRun => Boolean(item))) {
       this.runs.set(run.id, run);
+    }
+    this.restoreHolidayCalendars(snapshot.holidayCalendars ?? []);
+  }
+
+  /**
+   * 把快照里的人工录入日历灌回 scheduler 的登记表。
+   *
+   * 登记表是模块级的进程内状态，恢复快照时必须一并恢复，否则重启后
+   * 「界面上录过」和「排期引擎认得」会脱节：闸门重新阻断，而用户以为早就录好了。
+   * 代码内置的年份（2026）不在快照里，这里不动它。
+   */
+  private restoreHolidayCalendars(calendars: HolidayCalendarInput[]) {
+    for (const year of this.manualHolidayYears) unregisterHolidayCalendar(year);
+    this.manualHolidayYears = new Set();
+    for (const calendar of calendars) {
+      registerHolidayCalendar(createHolidayCalendar(calendar.year, calendar.holidays, calendar.makeUpWorkdays));
+      this.manualHolidayYears.add(calendar.year);
     }
   }
 
@@ -1378,6 +1412,70 @@ export class WorkspaceService {
     }
     this.rebuildPlanning();
     return published;
+  }
+
+  // ── 法定节假日 ──────────────────────────────────────────────────────
+  //
+  // 节假日是国务院每年公布的数据，不是能推导的规则，所以只能人工录入。
+  // 缺某年日历时排期会直接抛错而不是静默沿用上一年——沿用会把现场检查排进
+  // 真实的法定节假日，且不产生任何告警。
+
+  holidayCalendars() {
+    return {
+      calendars: listHolidayCalendars().map((calendar) => ({
+        ...calendar,
+        holidayCount: calendar.holidays.length,
+        makeUpCount: calendar.makeUpWorkdays.length,
+        // 代码内置的年份不允许在界面上删除，避免把已经排好的年度弄成不可发布。
+        editable: this.manualHolidayYears.has(calendar.year)
+      })),
+      builtInYears: listHolidayCalendars().map((c) => c.year).filter((year) => !this.manualHolidayYears.has(year))
+    };
+  }
+
+  saveHolidayCalendar(year: number, body: { holidays?: unknown; makeUpWorkdays?: unknown }) {
+    if (!Number.isInteger(year) || year < 2000 || year > 2100) {
+      throw new BadRequestException("年度不合法，请填写 2000 到 2100 之间的年份");
+    }
+    const asDates = (value: unknown) =>
+      Array.isArray(value) ? value.map((item) => String(item)) : String(value ?? "").split(/[\s,，、;；]+/);
+    const result = normalizeHolidayCalendarInput({
+      year,
+      holidays: asDates(body.holidays),
+      makeUpWorkdays: asDates(body.makeUpWorkdays)
+    });
+    if (result.invalid.length) {
+      throw new BadRequestException(`以下日期无法识别或不属于 ${year} 年，请核对后重填：${result.invalid.slice(0, 8).join("、")}`);
+    }
+    if (result.overlap.length) {
+      throw new BadRequestException(`同一天不能既是法定节假日又是调休补班：${result.overlap.join("、")}`);
+    }
+    if (!result.holidays.length) {
+      throw new BadRequestException("至少要录入一天法定节假日");
+    }
+    registerHolidayCalendar(createHolidayCalendar(year, result.holidays, result.makeUpWorkdays));
+    this.manualHolidayYears.add(year);
+    // 日历直接决定第四道准备闸门，存完必须重算，否则界面上闸门还是红的。
+    this.rebuildPlanning();
+    this.persistState();
+    return {
+      year,
+      holidays: result.holidays,
+      makeUpWorkdays: result.makeUpWorkdays,
+      holidayCount: result.holidays.length,
+      makeUpCount: result.makeUpWorkdays.length
+    };
+  }
+
+  deleteHolidayCalendar(year: number) {
+    if (!this.manualHolidayYears.has(year)) {
+      throw new BadRequestException("该年度日历由系统内置，不能删除");
+    }
+    unregisterHolidayCalendar(year);
+    this.manualHolidayYears.delete(year);
+    this.rebuildPlanning();
+    this.persistState();
+    return { year, removed: true };
   }
 
   archiveRun(id: string) {

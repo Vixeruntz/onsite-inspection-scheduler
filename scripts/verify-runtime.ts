@@ -103,6 +103,9 @@ const run = async () => {
   // 另起一个带令牌的 API，专门验证「鉴权配了就真的生效」。
   const gatedApiPort = await findFreePort(4200);
   const accessToken = "runtime-verify-access-token";
+  // 快照接口是 adminOnly。要验「录入的节假日真的落进快照」就必须配一个管理员令牌，
+  // 否则拿到的是 401 的错误体，而缺字段看起来和「没存进去」一模一样。
+  const adminToken = "runtime-verify-admin-token";
   const checks: RuntimeCheck[] = [];
   const children: ChildProcess[] = [];
 
@@ -113,7 +116,8 @@ const run = async () => {
     // free port, so the export check would always see 503.
     const web = startProcess("web", "npm", ["run", "dev:web"], {
       PORT: String(webPort),
-      API_BASE_URL: `http://127.0.0.1:${apiPort}`
+      API_BASE_URL: `http://127.0.0.1:${apiPort}`,
+      WORKSPACE_ADMIN_TOKEN: adminToken
     });
     const gatedApi = startProcess("api-auth", "npm", ["run", "start:api"], {
       PORT: String(gatedApiPort),
@@ -161,6 +165,36 @@ const run = async () => {
         energyRows.length > 0 &&
         energyRows.every((row) => typeof row["还差什么"] === "string" && String(row["还差什么"]).length > 0),
       detail: `${energyExportResponse.status} ${energyExportBytes.byteLength} bytes, 补录 ${energyRows.length} 行, 说明表=${Boolean(energySheets["填表说明"])}`
+    });
+
+    // 法定节假日：手工录入的日历必须落进工作区快照。日历原本是 scheduler 里
+    // 一个模块级内存 Map，不进快照的话重启即丢——而且不报错，只会把现场检查
+    // 排进真实假期。这里连快照一起验，只验接口 200 说明不了问题。
+    const holidayYear = 2039;
+    const saveHoliday = await fetchWithRetry(`http://127.0.0.1:${webPort}/api/backend/holiday-calendars/${holidayYear}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ holidays: `${holidayYear}-01-01\n${holidayYear}-01-02`, makeUpWorkdays: `${holidayYear}-01-04` })
+    });
+    const savedHoliday = saveHoliday.ok ? (await saveHoliday.json()) as { holidayCount: number; makeUpCount: number } : null;
+    const badYear = await fetchWithRetry(`http://127.0.0.1:${webPort}/api/backend/holiday-calendars/${holidayYear}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ holidays: "2001-01-01" })
+    });
+    const snapshotAfter = await fetchWithRetry(`http://127.0.0.1:${webPort}/api/backend/admin/workspace-snapshot`, { headers: { "x-workspace-admin-token": adminToken } });
+    const snapshotJson = snapshotAfter.ok ? (await snapshotAfter.json()) as { holidayCalendars?: Array<{ year: number; holidays: string[] }> } : {};
+    const persisted = (snapshotJson.holidayCalendars ?? []).find((item) => item.year === holidayYear);
+    await fetchWithRetry(`http://127.0.0.1:${webPort}/api/backend/holiday-calendars/${holidayYear}/remove`, { method: "POST" });
+    checks.push({
+      name: "web-holiday-calendar",
+      ok:
+        saveHoliday.status === 200 &&
+        savedHoliday?.holidayCount === 2 &&
+        savedHoliday?.makeUpCount === 1 &&
+        badYear.status === 400 &&
+        persisted?.holidays.length === 2,
+      detail: `保存=${saveHoliday.status} 节假日${savedHoliday?.holidayCount ?? "?"}天/补班${savedHoliday?.makeUpCount ?? "?"}天, 错年份拒绝=${badYear.status}, 进快照=${Boolean(persisted)}`
     });
 
     const apiWorkspace = await fetchWithRetry(`http://127.0.0.1:${apiPort}/workspace`);

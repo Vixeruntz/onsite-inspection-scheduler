@@ -462,3 +462,73 @@ describe("批量确认待人工任务", () => {
     expect(() => service.bulkTaskDisposition(runId, { taskIds: ["task-不存在"], value: "skip", reason: "理由" })).toThrow(/不存在/);
   });
 });
+
+describe("WorkspaceService 法定节假日", () => {
+  /**
+   * 这组测试盯的是一件事：录入的日历必须跟着快照走。
+   *
+   * 日历原本只是 scheduler 里一个模块级的内存 Map。少了某年日历，排期不会报错，
+   * 只会把现场检查排进真实的法定节假日——这个仓库反复踩过的正是这类静默失败。
+   */
+  const cleanup: number[] = [];
+  afterEach(() => {
+    const service = new WorkspaceService();
+    for (const year of cleanup.splice(0)) {
+      try {
+        service.deleteHolidayCalendar(year);
+      } catch {
+        // 已经删掉了就不用管
+      }
+    }
+  });
+
+  it("录入后立刻可用，并出现在已登记年份里", () => {
+    const service = new WorkspaceService();
+    const saved = service.saveHolidayCalendar(2031, { holidays: "2031-01-01\n2031-01-02", makeUpWorkdays: "2031-01-04" });
+    cleanup.push(2031);
+    expect(saved.holidayCount).toBe(2);
+    expect(saved.makeUpCount).toBe(1);
+    expect(service.holidayCalendars().calendars.some((item) => item.year === 2031)).toBe(true);
+  });
+
+  it("录入的日历进快照，换一个进程恢复后依然认得——否则重启即丢且不报错", () => {
+    const service = new WorkspaceService();
+    service.saveHolidayCalendar(2032, { holidays: ["2032-01-01"], makeUpWorkdays: [] });
+    cleanup.push(2032);
+    const snapshot = JSON.parse(JSON.stringify(service.workspaceSnapshot()));
+    expect(snapshot.holidayCalendars.some((item: { year: number }) => item.year === 2032)).toBe(true);
+
+    // 模拟重启：新实例 + 恢复快照
+    const restored = new WorkspaceService();
+    restored.restoreWorkspaceSnapshot(snapshot);
+    expect(restored.holidayCalendars().calendars.some((item) => item.year === 2032)).toBe(true);
+  });
+
+  it("代码内置的年份不可删除，避免把已排好的年度弄成不可发布", () => {
+    const service = new WorkspaceService();
+    expect(() => service.deleteHolidayCalendar(2026)).toThrowError(/系统内置/);
+    expect(service.holidayCalendars().calendars.some((item) => item.year === 2026)).toBe(true);
+  });
+
+  it("录错年份、格式不对、节假日与补班撞车都要拦下并说清楚", () => {
+    const service = new WorkspaceService();
+    expect(() => service.saveHolidayCalendar(2033, { holidays: "2032-01-01" })).toThrowError(/无法识别或不属于 2033 年/);
+    expect(() => service.saveHolidayCalendar(2033, { holidays: "2033/01/01" })).toThrowError(/无法识别/);
+    expect(() => service.saveHolidayCalendar(2033, { holidays: "2033-01-01", makeUpWorkdays: "2033-01-01" })).toThrowError(/不能既是法定节假日又是调休补班/);
+    expect(() => service.saveHolidayCalendar(2033, { holidays: "" })).toThrowError(/至少要录入一天/);
+  });
+
+  it("保存后重算年度准备，否则界面上闸门还是红的", () => {
+    const service = new WorkspaceService();
+    const before = service.planningYear(2026);
+    service.saveHolidayCalendar(2035, { holidays: "2035-01-01" });
+    cleanup.push(2035);
+    // 重算会产出新的 planningYear 对象；不重算的话界面拿到的还是保存前那份
+    expect(service.planningYear(2026)).not.toBe(before);
+  });
+
+  it("2026 的闸门本来就通过——内置日历在，这条用来兜住「日历没了闸门却还绿」", () => {
+    const service = new WorkspaceService();
+    expect(service.readiness(2026).find((gate) => gate.key === "calendar")?.passed).toBe(true);
+  });
+});

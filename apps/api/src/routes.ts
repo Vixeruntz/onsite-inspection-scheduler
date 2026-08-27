@@ -143,6 +143,20 @@ export const workspaceRoutes: RouteDefinition[] = [
     handler: (r) => r.service.generateRuleSuggestions(body<{ scope: "current_run"; apply: true }>(r))
   },
 
+  // ---- 法定节假日 ----
+  // 挂在 planning-years 之外：日历是跨年度的登记表，不属于某一个计划年度。
+  { method: "GET", path: "holiday-calendars", handler: (r) => r.service.holidayCalendars() },
+  {
+    method: "POST",
+    path: "holiday-calendars/:year",
+    handler: (r) => r.service.saveHolidayCalendar(Number(param(r, "year")), (r.body ?? {}) as { holidays?: unknown; makeUpWorkdays?: unknown })
+  },
+  {
+    method: "POST",
+    path: "holiday-calendars/:year/remove",
+    handler: (r) => r.service.deleteHolidayCalendar(Number(param(r, "year")))
+  },
+
   // ---- planning years ----
   { method: "GET", path: "planning-years/:year/readiness", handler: (r) => r.service.readiness(year(r)) },
   { method: "GET", path: "planning-years/:year/projects/diff", handler: (r) => r.service.projectDiff(year(r)) },
