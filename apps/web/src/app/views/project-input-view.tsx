@@ -734,6 +734,11 @@ export function ProjectInputView({
               <ShieldCheck size={15} />
               冻结项目池
             </button>
+            {/* 禁用的主动作必须说明「做什么才能亮」。首页「暂不可发布：年度项目池需冻结」
+                正指向这里——到了这儿看到一个灰按钮却没有下文，路就又断了。 */}
+            {missingFieldProjects.length ? (
+              <span className="muted small">先补齐 {missingFieldProjects.length} 个项目的必填字段才能冻结</span>
+            ) : null}
           </div>
         </div>
         <div className="project-overview-body">

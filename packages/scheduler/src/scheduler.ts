@@ -16,6 +16,7 @@ import type {
 } from "@inspection/domain";
 import { nanoid } from "nanoid";
 import { createAuditReport } from "./audit.js";
+import { businessRuleByTechnicalId } from "./business-rules.js";
 import {
   availableWeeks,
   resolveHolidayCalendar,
@@ -693,7 +694,12 @@ export const generateRun = (
             inputs: {},
             output: { status: "manual_needed" },
             result: "warn",
-            reason: "规则已覆盖但次数需人工确定",
+            // 这一支底下躺着七条规则，其中 R1/R3/R4/OFF-3/OFF-4 的制度口径是
+            // 「部门确认是否安排检查」，跟次数没关系。原先这里对所有任务盖同一句
+            // 「次数需人工确定」，业务正要做决定时看到的是一句错话。
+            reason:
+              businessRuleByTechnicalId(plan.frequency!.onsite.ruleId)?.businessOutcome ??
+              "制度未给出固定口径，需要业务人员确认",
             override: null
           },
           now
@@ -1031,22 +1037,130 @@ export const publish = (run: SchedulingRun, reviewedBy?: string): SchedulingRun 
   };
 };
 
+/**
+ * 人工确认「安排检查」时给待人工任务落位。
+ *
+ * 为什么需要它：待人工任务缺的是开始日期，而制度要业务确认的是「这个客户今年查不查」，
+ * 不是「哪天查」。此前界面逼着业务自己敲一个日期，否则保存按钮不亮——把系统的活推给了人，
+ * 而系统给同一份方案里另外八十多个任务全都自动排了日期。
+ *
+ * 落位口径与 generateRun 完全一致：现场走 createGreedyTaskPlacer（容量、每周上限、
+ * 上下半年、两年一次），非现场走「与本项目现场错开 28 天 + 月度负荷均衡」。
+ * 这里不重写任何约束——重写就会变成第二份口径，而这个仓库被口径漂移坑过。
+ *
+ * 找不到安全周时返回 null，调用方据此报「排不进去」，而不是硬塞一个会冲突的日期。
+ */
+const arrangeManualTask = (
+  run: SchedulingRun,
+  task: Task,
+  people: Person[],
+  projects: Project[]
+): { scheduledDate: string; dateBasis: Task["dateBasis"] } | null => {
+  const calendar = resolveHolidayCalendar(run.planPeriod.year);
+  const weeks = availableWeeks(run.planPeriod.year, calendar);
+  if (!weeks.length) return null;
+
+  const project = projects.find((item) => item.id === task.projectId) ?? null;
+  const siblings = run.tasks.filter(
+    (item) => item.projectId === task.projectId && item.id !== task.id && item.status !== "exempted" && item.scheduledDate
+  );
+
+  if (task.checkType === "onsite") {
+    const placer = createGreedyTaskPlacer(weeks);
+    // 先把方案里已排的现场任务灌进放置器，容量才反映真实占用；
+    // 不灌的话会把本任务排进一个已经满员的周，落位完立刻变成 H-4 冲突。
+    for (const placed of run.tasks) {
+      if (placed.id !== task.id && placed.checkType === "onsite" && placed.isPlaced && placed.scheduledDate) {
+        placer.commit(placed.assigneeId, placed.scheduledDate);
+      }
+    }
+    const assignee = people.find((person) => person.id === task.assigneeId) ?? null;
+    const anchor = project ? pickAnchorMonth(project) : { month: 6, basis: "balanced" as const };
+    // 同项目已有一次现场时，本次必须落到另外半年（H-1）。
+    const otherOnsite = siblings.filter((item) => item.checkType === "onsite");
+    const halfRequirement =
+      otherOnsite.length === 1 ? (halfOf(otherOnsite[0]!.scheduledDate!) === "H1" ? ("H2" as const) : ("H1" as const)) : null;
+    const week = placer.place({
+      project: project ?? ({ id: task.projectId } as Project),
+      assignee,
+      targetMonth: anchor.month,
+      halfRequirement,
+      notBefore: project ? twoYearDueDate(project) : null
+    });
+    return week ? { scheduledDate: week, dateBasis: anchor.basis } : null;
+  }
+
+  // 非现场：先排除与本项目现场间隔不足 28 天的周（H-2），再挑当月负荷最轻的。
+  const projectOnsiteDates = siblings
+    .filter((item) => item.checkType === "onsite")
+    .map((item) => item.scheduledDate!);
+  const monthLoad = new Map<number, number>();
+  for (const placed of run.tasks) {
+    if (placed.id !== task.id && placed.checkType === "offsite" && placed.scheduledDate) {
+      const month = monthOf(placed.scheduledDate);
+      monthLoad.set(month, (monthLoad.get(month) ?? 0) + 1);
+    }
+  }
+  const safeWeeks = weeks.filter((week) => !offsiteGapScore(week, projectOnsiteDates).hard);
+  const candidates = safeWeeks.length ? safeWeeks : weeks;
+  const week = candidates
+    .map((candidate) => ({
+      week: candidate,
+      soft: offsiteGapScore(candidate, projectOnsiteDates).soft,
+      load: monthLoad.get(monthOf(candidate)) ?? 0
+    }))
+    .sort((a, b) => Number(a.soft) - Number(b.soft) || a.load - b.load || a.week.localeCompare(b.week))[0]?.week;
+  return week ? { scheduledDate: week, dateBasis: "completion_window" } : null;
+};
+
+/** 人工确认动作。skip=本年不安排，arrange=确认安排（由系统落位），reopen=退回待确认。 */
+export type ManualDisposition = "skip" | "arrange" | "reopen";
+
+export class ManualArrangeUnplaceableError extends Error {
+  constructor(task: Task) {
+    super(
+      `${task.projectName} 的${task.checkType === "onsite" ? "现场" : "非现场"}检查排不进今年任何一个可用周次——` +
+        "负责人的周次可能已排满。请改派负责人，或在「调整」里手动指定日期。"
+    );
+    this.name = "ManualArrangeUnplaceableError";
+  }
+}
+
 export const overrideDecision = (
   run: SchedulingRun,
   taskId: string,
   field: "assigneeId" | "scheduledDate" | "manualDisposition" | "checkType",
   value: string | null,
   reason: string,
-  operator = "dev-user"
+  operator = "dev-user",
+  /** arrange 需要 people/projects 才能按与自动排期相同的口径落位；其余动作用不到。 */
+  context: { people?: Person[]; projects?: Project[] } = {}
 ): SchedulingRun => {
   const task = run.tasks.find((candidate) => candidate.id === taskId);
   if (!task) throw new Error(`Task not found: ${taskId}`);
+  const arranged =
+    field === "manualDisposition" && value === "arrange"
+      ? arrangeManualTask(run, task, context.people ?? [], context.projects ?? [])
+      : null;
+  if (field === "manualDisposition" && value === "arrange" && !arranged) {
+    throw new ManualArrangeUnplaceableError(task);
+  }
   const prev = field === "manualDisposition" ? task.status : task[field];
   const nextTasks = renumberProjectTasks(
     run.tasks.map((candidate) => {
       if (candidate.id !== taskId) return candidate;
       if (field === "manualDisposition") {
-        return value === "skip" ? skipManualTask(candidate) : reopenManualTask(candidate);
+        if (value === "skip") return skipManualTask(candidate);
+        if (value === "arrange" && arranged) {
+          return normalizeManualTaskState({
+            ...candidate,
+            scheduledDate: arranged.scheduledDate,
+            endDate: endOfFiveWorkdayWindow(arranged.scheduledDate),
+            dateBasis: arranged.dateBasis,
+            slotSource: "manual" as const
+          });
+        }
+        return reopenManualTask(candidate);
       }
       if (field === "scheduledDate") {
         return normalizeManualTaskState({

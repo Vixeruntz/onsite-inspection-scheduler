@@ -24,6 +24,10 @@ const run = workspace.currentRun;
 // 这个夹具只给基础数据，看板与标签覆盖要现算——视图需要它们才能渲染。
 const issueBoard = createIssueBoard({ run, projects: workspace.projects, ruleDrafts: [] });
 const tagCoverage = createTagCoverageSummary({ projects: workspace.projects, people: workspace.people, run, tagLibrary: workspace.tagLibrary });
+// 待人工卡片只在选中的项目确实有待人工任务时才渲染，所以这里必须挑一个有的，
+// 否则断言等于什么都没验。
+const manualTask = run.tasks.find((task) => task.status === "manual_needed");
+const manualProjectId = manualTask?.projectId ?? workspace.projects[0]!.id;
 const noop = () => undefined;
 const request = (async () => undefined) as never;
 
@@ -63,14 +67,19 @@ describe("主视图渲染冒烟", () => {
         people={workspace.people}
         tagLibrary={workspace.tagLibrary}
         issueBoard={issueBoard}
-        selectedId={workspace.projects[0]!.id}
-        routeState={{}}
+        selectedId={manualProjectId}
+        routeState={{ project: manualProjectId, task: manualTask?.id }}
         onSelect={noop}
         onNavigate={noop}
         request={request}
       />
     );
     expect(html).toContain("待处理事项");
+    // 待人工卡片上必须同时有这两个真按钮。这个位置曾经是两个 <span> 假动作，
+    // 看着像开关却点不动，业务因此完全找不到确认在哪。
+    expect(html).toContain("确认安排检查");
+    expect(html).toContain("本年不安排");
+    expect(html).toContain("这个客户今年要不要查？");
   });
 
   it("执行追踪页", () => {

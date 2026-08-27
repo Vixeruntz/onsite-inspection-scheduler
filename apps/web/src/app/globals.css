@@ -4090,10 +4090,47 @@ details.decision-item:not([open]) {
   line-height: 1.55;
 }
 
-.manual-action-tabs {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
+/*
+  待人工任务的二选一。这块曾经是两个 <span class="chip">「安排检查 / 本年不安排」，
+  看着像开关、其实点不动，业务因此找不到确认在哪。现在是两个真按钮。
+*/
+.manual-decision {
+  display: grid;
+  gap: 9px;
+  border: 1px solid #cfe6dc;
+  border-radius: 8px;
+  background: #f4fbf7;
+  padding: 12px;
+  margin-bottom: 10px;
+}
+
+.manual-decision-question {
+  display: grid;
+  gap: 3px;
+}
+
+.manual-decision-question strong {
+  font-size: 14px;
+}
+
+.manual-decision-question span {
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+
+/* 指定人/日期/形式降为次要路径，默认收起——先让业务把「查不查」这个决定做完。 */
+.manual-adjust {
+  border-top: 1px solid var(--border);
+  padding-top: 10px;
+  margin-top: 4px;
+}
+
+.manual-adjust > summary {
+  cursor: pointer;
+  font-size: 13px;
+  color: var(--muted);
+  margin-bottom: 8px;
 }
 
 .manual-disposition-box {

@@ -12,9 +12,9 @@ import { createDecisionExplanations, explainAssignmentBasis } from "@inspection/
 import { AlertTriangle, CalendarDays, Check, ChevronRight, ListFilter, Lock, Search, ShieldCheck, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { monthTaskClasses, projectStatus, stepStatus, tasksForProject } from "../../lib/demo";
-import { businessRuleLabel, checkTypeText, citationLabel, compactDocName, isManualTask, runEditState, taskMissingItems, taskShortTitle, taskStatusLabel } from "../labels";
+import { businessRuleLabel, checkTypeText, citationLabel, compactDocName, isManualTask, manualDecisionBasis, runEditState, taskMissingItems, taskShortTitle, taskStatusLabel } from "../labels";
 import { projectSchedulingReadiness } from "../readiness";
-import { assigneeFormValueForTask, issuesByProject, matrixTaskStatusLabel, missingItemsBusinessText, projectTodoSummary, taskArrangementStatus, taskWindowText, type ProjectTodo } from "../plan-status";
+import { assigneeFormValueForTask, issuesByProject, matrixTaskStatusLabel, projectTodoSummary, taskArrangementStatus, taskWindowText, type ProjectTodo } from "../plan-status";
 import { type RouteState, type ScheduleFilter, type ScheduleFilterState, type View } from "../routing";
 import { readableApiError } from "../rule-drafts";
 import { emptyScheduleFilterState, manualAssigneeFilterValue, sameScheduleFilterState, scheduleFilterHasValue, scheduleFilterRouteParams, scheduleFilterStateFromRoute, toggleStringValue } from "../schedule-filters";
@@ -766,7 +766,14 @@ export function TaskResolutionCard({
     }
   };
 
-  const saveDisposition = async (value: "skip" | "reopen") => {
+  const dispositionReason = { skip: skipReason, reopen: reopenReason, arrange: defaultArrangeReason };
+  const dispositionDone = {
+    skip: "已确认本年不安排，任务已移出待人工队列",
+    reopen: "已恢复为待人工确认，可继续安排负责人和日期",
+    arrange: "已确认安排，系统已按规则排入日期"
+  };
+
+  const saveDisposition = async (value: "skip" | "reopen" | "arrange") => {
     if (!editState.editable) {
       setMessage({ tone: "warn", text: editState.reason });
       return;
@@ -776,16 +783,9 @@ export function TaskResolutionCard({
     try {
       await request<SchedulingRun>(`/runs/${run.id}/tasks/${task.id}/override`, {
         method: "POST",
-        body: JSON.stringify({
-          field: "manualDisposition",
-          value,
-          reason: value === "skip" ? skipReason : reopenReason
-        })
+        body: JSON.stringify({ field: "manualDisposition", value, reason: dispositionReason[value] })
       });
-      setMessage({
-        tone: "success",
-        text: value === "skip" ? "已确认本年不安排，任务已移出待人工队列" : "已恢复为待人工确认，可继续安排负责人和日期"
-      });
+      setMessage({ tone: "success", text: dispositionDone[value] });
     } catch (error) {
       setMessage({ tone: "error", text: error instanceof Error ? readableApiError(error.message) : "保存人工确认失败" });
     } finally {
@@ -814,12 +814,35 @@ export function TaskResolutionCard({
           </button>
         </div>
       ) : null}
-      {showArrangementEditor && !isSkipped ? (
-        <>
-          <div className="manual-action-tabs" aria-label="人工确认动作">
-            <span className="chip success-chip">安排检查</span>
-            <span className="chip">本年不安排</span>
+      {needsManualAction && !isSkipped ? (
+        /*
+          业务在这里只有一个决定：这个客户今年查不查。界面就只问这一件事。
+
+          原先这个位置是两个 <span className="chip">「安排检查 / 本年不安排」，
+          看着像二选一开关，实际点不动；唯一能用的「保存人工确认」是灰的，要先自己
+          敲一个开始日期才会亮。而这些任务缺的正是日期——系统给同一份方案里另外
+          八十多个任务全都自动排了日期，偏偏这几个要人手填。业务因此找不到确认在哪。
+        */
+        <div className="manual-decision">
+          <div className="manual-decision-question">
+            <strong>这个客户今年要不要查？</strong>
+            <span>{manualDecisionBasis(task, run)}</span>
           </div>
+          <div className="inline-actions left">
+            <button className="button primary" disabled={!editState.editable || saving} onClick={() => void saveDisposition("arrange")} type="button">
+              <Check size={15} />
+              {saving ? "处理中" : "确认安排检查"}
+            </button>
+            <button className="button" disabled={!editState.editable || saving} onClick={() => void saveDisposition("skip")} type="button">
+              本年不安排
+            </button>
+          </div>
+          <span className="muted small">确认后由系统按规则排入日期与周次，留痕记录操作人；需要指定人或日期请展开下方「调整」。</span>
+        </div>
+      ) : null}
+      {showArrangementEditor && !isSkipped ? (
+        <details className="manual-adjust" open={editingPlacedTask}>
+          <summary>调整：指定负责人、日期或检查形式</summary>
           <div className="form-grid compact-form">
             <label>
               检查形式
@@ -870,6 +893,10 @@ export function TaskResolutionCard({
             <button className="button" disabled={!editState.editable || saving} onClick={() => { setAssigneeId(assigneeFormValueForTask(task, people)); setScheduledDate(task.scheduledDate ?? ""); setCheckType(task.checkType); setOnsiteCount(currentOnsiteCount); setOffsiteCount(currentOffsiteCount); setEditingPlacedTask(false); }} type="button">
               取消调整
             </button>
+            {/* 禁用的主动作必须说明「做什么才能亮」，否则用户只看到一个灰按钮、无从下手。 */}
+            {!canSave && editState.editable && !saving ? (
+              <span className="muted small">改动检查形式、负责人或开始日期后可保存</span>
+            ) : null}
           </div>
           <div className="manual-disposition-box">
             <div className="decision-head">
@@ -904,8 +931,11 @@ export function TaskResolutionCard({
             <button className="button" disabled={!canSaveTaskCounts} onClick={() => void saveTaskCounts()} type="button">
               保存检查次数
             </button>
+            {!canSaveTaskCounts && editState.editable && !saving ? (
+              <span className="muted small">改动现场或非现场次数后可保存</span>
+            ) : null}
           </div>
-        </>
+        </details>
       ) : null}
       {(needsManualAction || isSkipped || editingPlacedTask) ? (
         <div className="manual-disposition-box">
@@ -1011,7 +1041,9 @@ export function DecisionDrawer({
         ? "回项目维护补齐项目字段后重新生成候选方案。"
         : "到规则维护补充检查口径后重新试算。"
       : manualTask
-        ? `需要处理：${missingItemsBusinessText(manualTask)}。保存后会刷新矩阵、待办数字和导出报告。`
+        // 不再报「缺开始日期」。缺的确实是日期，但这句话把人推去手填日期——
+        // 而正确答案是回答「查不查」，日期由系统落位。说缺什么等于指错了路。
+        ? "请在下方回答这个客户今年要不要查；确认后由系统排入日期，无需手填。"
         : allSkipped
           ? "已确认本年不安排，导出报告会作为人工确认结果展示。"
           : isExcluded || !tasks.length

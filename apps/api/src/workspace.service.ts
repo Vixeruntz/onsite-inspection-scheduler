@@ -63,6 +63,8 @@ import {
   syncProjectTags,
   tagsForScope,
   validateTagLibrary,
+  ManualArrangeUnplaceableError,
+  type ManualDisposition,
   createHolidayCalendar,
   listHolidayCalendars,
   normalizeHolidayCalendarInput,
@@ -1520,10 +1522,36 @@ export class WorkspaceService {
     return next;
   }
 
+  /**
+   * 统一的人工覆写入口。
+   *
+   * 集中在一处的原因：arrange 需要 people/projects 才能落位，单条和批量两条路径
+   * 必须传一样的东西，否则会出现「单条能确认、批量确认排不进去」这种只在一边复现的怪事。
+   * 顺带把引擎的「排不进去」翻译成业务能读懂的 400，而不是冒一个 500 出去。
+   */
+  private runOverride(
+    run: SchedulingRun,
+    taskId: string,
+    field: "assigneeId" | "scheduledDate" | "manualDisposition" | "checkType",
+    value: string | null,
+    reason: string
+  ) {
+    try {
+      return overrideDecision(run, taskId, field, value, reason, this.operator, {
+        people: this.workspace.people,
+        projects: this.workspace.projects
+      });
+    } catch (error) {
+      if (error instanceof ManualArrangeUnplaceableError) throw new BadRequestException(error.message);
+      throw error;
+    }
+  }
+
   overrideTask(id: string, taskId: string, body: { field: "assigneeId" | "scheduledDate" | "manualDisposition" | "checkType"; value: string | null; reason: string }) {
     const run = this.requireRun(id);
     this.assertRunEditable(run);
-    const overridden = overrideDecision(run, taskId, body.field, body.value, body.reason, this.operator);
+    // arrange 要按与自动排期相同的口径落位，所以得把人员和项目一起给过去。
+    const overridden = this.runOverride(run, taskId, body.field, body.value, body.reason);
     const next =
       body.field === "assigneeId"
         ? {
@@ -1553,7 +1581,7 @@ export class WorkspaceService {
    * 把 74 个客户标记为本年不检查是合规决定，所以原因必填，且每条都单独留痕、
    * 记录操作人——批量只是省点击，不是省责任。
    */
-  bulkTaskDisposition(id: string, body: { taskIds: string[]; value: "skip" | "reopen"; reason: string }) {
+  bulkTaskDisposition(id: string, body: { taskIds: string[]; value: ManualDisposition; reason: string }) {
     const run = this.requireRun(id);
     this.assertRunEditable(run);
     const reason = body.reason?.trim();
@@ -1568,7 +1596,7 @@ export class WorkspaceService {
     // 逐条走和单条处理完全相同的路径，保证留痕与状态推导一致；只在最后落一次盘。
     let next = run;
     for (const taskId of taskIds) {
-      next = overrideDecision(next, taskId, "manualDisposition", body.value, reason, this.operator);
+      next = this.runOverride(next, taskId, "manualDisposition", body.value, reason);
     }
     this.replaceRun(next);
     this.persistState();

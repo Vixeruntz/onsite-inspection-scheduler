@@ -30,6 +30,21 @@ export const runStatusLabel: Record<SchedulingRun["status"], string> = {
   abandoned: "已作废"
 };
 
+/**
+ * 这个待人工任务为什么要人来定——用制度原话，不用引擎的内部说法。
+ *
+ * 引擎在 `onsiteCount === null` 这一支给所有任务盖了同一句
+ * 「规则已覆盖但次数需人工确定」。但这一支底下躺着七条规则，其中 R1/R3/R4/OFF-3/OFF-4
+ * 的制度口径是「部门确认**是否**安排检查」，跟次数没关系。业务正要做决定的时候
+ * 看到一句错的提示，只会更迷惑。这里改从命中的业务规则取原文。
+ */
+export const manualDecisionBasis = (task: Task, run: SchedulingRun) => {
+  const ruleId = run.decisionLogs.find((log) => log.taskId === task.id && log.ruleHit && log.ruleHit !== "override")?.ruleHit ?? null;
+  const outcome = businessRuleByTechnicalId(ruleId)?.businessOutcome;
+  if (outcome) return `${ruleId} · ${outcome}`;
+  return "制度未给出固定口径，需要业务人员确认后才能进入正式发布。";
+};
+
 export const gateTone = {
   ready: "pass",
   needs_attention: "warn",

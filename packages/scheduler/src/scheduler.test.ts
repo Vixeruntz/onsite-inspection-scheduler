@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { Person, Project } from "@inspection/domain";
+import type { Person, Project, SchedulingRun } from "@inspection/domain";
 import { createAcceptanceFixture } from "./acceptance-fixtures.js";
 import { runToWorkbook } from "./exporter.js";
 import { createDemoWorkspace, demoProjects } from "./sample-data.js";
@@ -1356,5 +1356,84 @@ describe("R5 predicate is shared, not reimplemented", () => {
     // 超出射程的项目不需要判断
     expect(needsEnergyExemptionReview(energyProject({ exposureBalance: 400_000_000, accountMonitored: null }))).toBe(false);
     expect(isEnergyExemptionScope(energyProject({ industry: "other" }))).toBe(false);
+  });
+});
+
+describe("人工确认「安排检查」", () => {
+  /**
+   * 业务在待人工任务上只有一个决定：这个客户今年查不查。
+   *
+   * 在此之前「查」这个答案根本没法表达——引擎只有 skip 和 reopen，
+   * 界面逼着业务自己敲一个开始日期，否则保存按钮不亮。
+   * 这组测试盯住 arrange 落位的口径与自动排期一致，且不制造新的冲突。
+   */
+  const workspace = createDemoWorkspace();
+  const baseRun = workspace.currentRun;
+  const manualTask = baseRun.tasks.find((task) => task.status === "manual_needed");
+
+  const arrange = (run: SchedulingRun, taskId: string) =>
+    overrideDecision(run, taskId, "manualDisposition", "arrange", "发布前人工确认：安排检查", "测试员", {
+      people: workspace.people,
+      projects: demoProjects
+    });
+
+  it("确认后任务真的排上：有日期、有结束日、状态转为待执行", () => {
+    if (!manualTask) return;
+    const next = arrange(baseRun, manualTask.id);
+    const task = next.tasks.find((item) => item.id === manualTask.id)!;
+    expect(task.scheduledDate).toBeTruthy();
+    expect(task.endDate).toBeTruthy();
+    expect(task.isPlaced).toBe(true);
+    expect(task.status).toBe("pending");
+  });
+
+  it("待人工数字减一——业务点一下就该少一件事", () => {
+    if (!manualTask) return;
+    const next = arrange(baseRun, manualTask.id);
+    expect(next.audit.pendingManual).toBe(baseRun.audit.pendingManual - 1);
+  });
+
+  it("落位不制造新的硬冲突。这是整件事的底线：确认完反而多出一个阻断就白做了", () => {
+    if (!manualTask) return;
+    const next = arrange(baseRun, manualTask.id);
+    expect(next.audit.hardConflicts).toBeLessThanOrEqual(baseRun.audit.hardConflicts);
+  });
+
+  it("排进的是完整工作周，不会落在被法定节假日打断的那一周", () => {
+    if (!manualTask) return;
+    const next = arrange(baseRun, manualTask.id);
+    const task = next.tasks.find((item) => item.id === manualTask.id)!;
+    expect(availableWeeks(baseRun.planPeriod.year)).toContain(task.scheduledDate);
+  });
+
+  it("留痕记下操作人和「安排检查」，事后查得到是谁点的", () => {
+    if (!manualTask) return;
+    const next = arrange(baseRun, manualTask.id);
+    const entry = next.decisionLogs.filter((log) => log.step === "override" && log.taskId === manualTask.id).at(-1);
+    expect(entry?.override?.operator).toBe("测试员");
+    expect(entry?.override?.reason).toContain("安排检查");
+    expect(entry?.override?.next).toBe("arrange");
+  });
+
+  it("确认过的任务可以再退回待确认，不是单向门", () => {
+    if (!manualTask) return;
+    const arranged = arrange(baseRun, manualTask.id);
+    const reopened = overrideDecision(arranged, manualTask.id, "manualDisposition", "reopen", "退回重新确认", "测试员");
+    expect(reopened.tasks.find((item) => item.id === manualTask.id)!.status).toBe("manual_needed");
+  });
+
+  it("本年不安排的行为一字未改", () => {
+    if (!manualTask) return;
+    const skipped = overrideDecision(baseRun, manualTask.id, "manualDisposition", "skip", "本年不安排", "测试员");
+    expect(skipped.tasks.find((item) => item.id === manualTask.id)!.status).toBe("exempted");
+  });
+
+  it("全部确认一遍之后待人工归零，且硬冲突没涨", () => {
+    let run = baseRun;
+    for (const task of baseRun.tasks.filter((item) => item.status === "manual_needed")) {
+      run = arrange(run, task.id);
+    }
+    expect(run.audit.pendingManual).toBe(0);
+    expect(run.audit.hardConflicts).toBeLessThanOrEqual(baseRun.audit.hardConflicts);
   });
 });

@@ -197,6 +197,38 @@ const run = async () => {
       detail: `保存=${saveHoliday.status} 节假日${savedHoliday?.holidayCount ?? "?"}天/补班${savedHoliday?.makeUpCount ?? "?"}天, 错年份拒绝=${badYear.status}, 进快照=${Boolean(persisted)}`
     });
 
+    // 人工确认「安排检查」：业务只需回答查不查，日期由系统落位。
+    // 这里连三件事一起验：任务真的拿到日期、待人工减一、**硬冲突没涨**。
+    // 最后一条是底线——确认完反而多出一个阻断，等于把问题从一处挪到另一处。
+    const beforeArrange = (await (await fetchWithRetry(`http://127.0.0.1:${webPort}/api/backend/workspace`)).json()) as {
+      publishCandidateRun?: { id: string; tasks: Array<{ id: string; status: string; scheduledDate: string | null }>; audit: { pendingManual: number; hardConflicts: number } };
+      currentRun: { id: string; tasks: Array<{ id: string; status: string; scheduledDate: string | null }>; audit: { pendingManual: number; hardConflicts: number } };
+    };
+    const arrangeRun = beforeArrange.publishCandidateRun ?? beforeArrange.currentRun;
+    const pendingTask = arrangeRun.tasks.find((task) => task.status === "manual_needed");
+    const arrangeResponse = pendingTask
+      ? await fetchWithRetry(`http://127.0.0.1:${webPort}/api/backend/runs/${arrangeRun.id}/tasks/${pendingTask.id}/override`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ field: "manualDisposition", value: "arrange", reason: "运行验证：确认安排检查" })
+        })
+      : null;
+    const arranged = arrangeResponse?.ok
+      ? ((await arrangeResponse.json()) as { tasks: Array<{ id: string; status: string; scheduledDate: string | null }>; audit: { pendingManual: number; hardConflicts: number } })
+      : null;
+    const arrangedTask = arranged?.tasks.find((task) => task.id === pendingTask?.id);
+    checks.push({
+      name: "web-manual-arrange",
+      ok:
+        Boolean(pendingTask) &&
+        arrangeResponse?.status === 200 &&
+        Boolean(arrangedTask?.scheduledDate) &&
+        arrangedTask?.status === "pending" &&
+        arranged?.audit.pendingManual === arrangeRun.audit.pendingManual - 1 &&
+        (arranged?.audit.hardConflicts ?? 0) <= arrangeRun.audit.hardConflicts,
+      detail: `${arrangeResponse?.status ?? "skip"} 落位=${arrangedTask?.scheduledDate ?? "无"}, 待人工 ${arrangeRun.audit.pendingManual}->${arranged?.audit.pendingManual ?? "?"}, 硬冲突 ${arrangeRun.audit.hardConflicts}->${arranged?.audit.hardConflicts ?? "?"}`
+    });
+
     const apiWorkspace = await fetchWithRetry(`http://127.0.0.1:${apiPort}/workspace`);
     const workspace = (await apiWorkspace.json()) as {
       projects: Array<{ id: string }>;
