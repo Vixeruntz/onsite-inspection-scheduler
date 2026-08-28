@@ -179,7 +179,7 @@ const affectedCount = (technicalRuleId: string, run?: SchedulingRun) =>
   run?.audit.ruleHitDistribution[technicalRuleId] ?? 0;
 
 const requiredInputFor = (item: BusinessRuleItem) => {
-  if (item.technicalRuleId === "P5") return "补齐集团检查对象的 member_count（旗下我司存量客户数）；补齐后自动进入集团客户现场检查口径。";
+  if (item.technicalRuleId === "P5") return "补齐集团检查对象的「旗下我司存量客户数」；补齐后自动进入集团客户现场检查口径。";
   if (item.technicalRuleId === "R3") return "由部门确认内部客户本年是否安排现场检查；默认不自动生成正式检查任务。";
   if (item.technicalRuleId === "R4") return "由部门确认协同A客户本年是否安排现场检查；默认不自动生成正式检查任务。";
   if (item.technicalRuleId === "R15") return "由用户配置外部/协同B小额项目本年是否检查、检查次数、负责人和日期。";

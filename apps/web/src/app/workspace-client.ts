@@ -230,7 +230,7 @@ export const workspaceUrl = (path: string) => `${apiBase}${path}`;
 export const getViewMeta = (view: View, run: SchedulingRun) =>
   view === "schedule"
     ? {
-        title: run.status === "archived" ? "排期方案 · 归档方案" : run.runType === "official" ? "排期方案 · 正式草案" : "排期方案 · 当前草案",
+        title: run.status === "archived" ? "排期方案 · 归档方案" : run.runType === "official" ? "排期方案 · 正式计划" : "排期方案 · 试算草案",
         subtitle: `${run.planPeriod.year} 年度检查安排｜${runStatusLabel[run.status] ?? "草案待确认"}`
       }
     : viewMetaBase[view];

@@ -116,7 +116,7 @@ const projectDataIssues = (projects: Project[]): DataQualityIssue[] => {
       scope: "project",
       severity: "block",
       title: "集团旗下存量客户数缺失",
-      message: `${groupMemberCountMissing.length} 个集团检查对象缺少 member_count（旗下我司存量客户数），无法判断 R8/R9 频次。`,
+      message: `${groupMemberCountMissing.length} 个集团检查对象缺少「旗下我司存量客户数」，无法判断集团客户的检查频次。`,
       field: "memberCount",
       recordId: groupMemberCountMissing[0]?.id ?? null,
       suggestedAction: "在项目维护页补齐集团旗下存量客户数"
@@ -227,17 +227,16 @@ const buildProjectBatch = (options: PlanningWorkspaceOptions): ProjectInputBatch
 const buildProjectChanges = (options: PlanningWorkspaceOptions, batch: ProjectInputBatch, issues: DataQualityIssue[]): ProjectChangeSet => {
   const hasBlock = issues.some((issue) => issue.severity === "block");
   const frozen = (options.projectFrozen ?? true) && !hasBlock;
-  const representativeItems: ProjectChangeItem[] = options.projects.slice(0, 6).map((project, index) => ({
-    id: `change-${options.year}-${project.id}`,
-    projectId: project.id,
-    projectName: project.name,
-    type: index < 4 ? "added" : "changed",
-    field: index < 4 ? null : "exposureBalance",
-    before: index < 4 ? null : Math.round(project.exposureBalance * 0.94),
-    after: index < 4 ? null : project.exposureBalance,
-    severity: hasBlock ? "block" : index === 5 ? "warn" : "info",
-    status: hasBlock ? "needs_fix" : frozen ? "in_pool" : "validated"
-  }));
+  /*
+    这里曾经造出 6 条「年度差异」：取前 6 个项目，前 4 个一律标新增，
+    后 2 个的原值写成「当前敞口 × 0.94」，而页面副标题写着
+    「本年项目池相对上一份快照的增减与字段变化」。
+
+    系统里没有上一份快照（baseSnapshotId 恒为 null），所以这些数字全是编的，
+    业务却会当成真实的年度变化来确认。宁可不显示，也不能给假数字。
+    真要做快照比对时，从这里产出真实 diff。
+  */
+  const items: ProjectChangeItem[] = [];
 
   return {
     id: `changeset-${options.year}-sample`,
@@ -251,7 +250,7 @@ const buildProjectChanges = (options: PlanningWorkspaceOptions, batch: ProjectIn
     reviewed: frozen,
     frozenAt: frozen ? options.now ?? defaultNow : null,
     snapshotId: frozen ? `snapshot-${options.year}-sample-v${options.snapshotVersion ?? 1}` : null,
-    items: representativeItems,
+    items,
     issues
   };
 };

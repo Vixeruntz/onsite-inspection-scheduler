@@ -9,10 +9,9 @@
 
 import { labelMaps, type IssueBoard, type Person, type PlanningYearWorkspace, type Project, type PublishIssue, type SchedulingRun, type TagCoverageSummary, type TagDefinition } from "@inspection/domain";
 import { buildCustomerIndex, energyExemptionFields, needsEnergyExemptionReview, satisfiesEnergyExemption, syncProjectTags } from "@inspection/scheduler";
-import { AlertTriangle, Check, Download, FileDiff, FileSpreadsheet, ListFilter, Search, ShieldCheck, Trash2, X } from "lucide-react";
+import { AlertTriangle, Check, Download, FileSpreadsheet, ListFilter, Search, ShieldCheck, Trash2, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { projectStatus, statusLabel } from "../../lib/demo";
-import { businessFieldLabel, projectChangeStatusLabel, projectChangeTypeLabel } from "../labels";
 import { issuesByProject, projectTodoSummary } from "../plan-status";
 import { EnergyBulkValue, EnergyFieldKey, EnergyMissingFilter, ProjectFieldRequirement, ProjectFieldSection, ProjectPostSaveNextAction, ProjectSaveState, ProjectSchedulingReadiness, applyEnergyPreviewUpdates, coreProjectFieldSections, emptyEnergyBulkValues, energyBooleanLabel, energyFieldKeys, energyFieldLabels, energyFieldMissing, energyFilterLabels, getProjectFieldRequirements, isEnergyR5ScopeProject, projectIsExempted, projectSavePayload, projectSchedulingReadiness, requirement, validateProjectDraft } from "../readiness";
 import { type ProjectReadinessFilter, type RouteState, type View, viewHref } from "../routing";
@@ -986,47 +985,6 @@ export function ProjectInputView({
             <AlertTriangle size={18} color="#b7791f" />
           </div>
           <IssueList issues={issues} emptyText="项目字段已通过冻结校验" />
-        </section>
-      ) : null}
-
-      {planning.projectChangeSet.items.length ? (
-        <section className="panel">
-          <div className="section-title">
-            <div>
-              <h2>年度差异确认</h2>
-              <span>本年项目池相对上一份快照的增减与字段变化，共 {planning.projectChangeSet.items.length} 条</span>
-            </div>
-            <FileDiff size={18} color="#0f7578" />
-          </div>
-          <div className="table-wrap">
-            <table>
-              <thead>
-                <tr>
-                  <th>客户 / 项目</th>
-                  <th>变化</th>
-                  <th>业务字段</th>
-                  <th>原值</th>
-                  <th>新值</th>
-                  <th>状态</th>
-                </tr>
-              </thead>
-              <tbody>
-                {planning.projectChangeSet.items.map((item) => (
-                  <tr key={item.id}>
-                    <td>
-                      <div className="project-name">{item.projectName}</div>
-                      <div className="muted">{item.projectId}</div>
-                    </td>
-                    <td>{projectChangeTypeLabel(item.type)}</td>
-                    <td>{businessFieldLabel(item.field)}</td>
-                    <td>{item.before ?? "无"}</td>
-                    <td>{item.after ?? "已纳入年度池"}</td>
-                    <td><span className="chip">{projectChangeStatusLabel(item.status)}</span></td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
         </section>
       ) : null}
 

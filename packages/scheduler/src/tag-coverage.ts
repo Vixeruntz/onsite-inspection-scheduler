@@ -44,7 +44,7 @@ const projectIssues = (projects: Project[], people: Person[]) => {
         scope: "project",
         severity: "block",
         title: "集团旗下存量客户数字段缺失",
-        message: `${project.id} ${project.name} 需要维护 member_count（旗下我司存量客户数），才能判断 R8/R9 频次。`,
+        message: `${project.id} ${project.name} 需要维护「旗下我司存量客户数」，才能判断集团客户的检查频次。`,
         recordId: project.id,
         field: "memberCount",
         suggestedAction: "在项目维护页补齐集团旗下存量客户数"

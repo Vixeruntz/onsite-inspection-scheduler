@@ -279,7 +279,11 @@ export const personSchedulingReadiness = (
     participationLabel: !activeForYear ? "本年度未生效" : inSelectedPool ? "当前人员池" : "池外人员",
     poolLabel: person.pool.length ? poolListLabel(person.pool) : "人员池待维护",
     capacityLabel: `现场 ${person.annualOnsiteWeekCapacity ?? "待补"} 周/年 · 月上限 ${person.monthlyOnsiteLimit ?? "待补"} · 非现场 ${person.offsiteTaskCapacity ?? "待补"}`,
-    availabilityLabel: `${person.activeFrom ?? "全年"}${person.activeTo ? ` 至 ${person.activeTo}` : ""} · 不可用 ${formatMonthList(person.unavailableMonths)}`
+    // 原文是「全年 · 不可用 未配置」——少了「月份」二字，字面意思正好和本意相反：
+    // 本意是"没有不可用月份"，业务读成"这个人不可用"。全员都会命中。
+    availabilityLabel: `${person.activeFrom ?? "全年"}${person.activeTo ? ` 至 ${person.activeTo}` : ""} · ${
+      person.unavailableMonths?.length ? `不可用月份 ${formatMonthList(person.unavailableMonths)}` : "无不可用月份"
+    }`
   };
 };
 

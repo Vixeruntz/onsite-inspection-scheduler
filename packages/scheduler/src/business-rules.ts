@@ -256,7 +256,7 @@ const items = [
   rule(120, "G5", "R7", "医疗健康大额项目", "医疗健康项目，风险敞口余额大于5000万元。", "年度安排1次现场检查，不安排非现场检查。", ["EV-HOSPITAL"], "covered", "can_publish", "frequency"),
   rule(150, "G5", "R8", "集团客户存量大于3每年两次", "客户类型为集团，且旗下存量客户数大于3。", "每年2次现场检查，不安排非现场检查。", ["EV-GROUP"], "covered", "can_publish", "frequency"),
   rule(160, "G5", "R9", "集团客户存量不超过3每年一次", "客户类型为集团，且旗下存量客户数不超过3。", "每年1次现场检查，不安排非现场检查。", ["EV-GROUP"], "covered", "can_publish", "frequency"),
-  rule(170, "G5", "P5", "集团存量数据待补齐", "检查对象为集团客户，但 member_count（旗下我司存量客户数）字段缺失。", "制度已有频次口径；需补齐集团旗下存量客户数后自动计算。", ["EV-GROUP", "EV-RULE-GAP"], "rule_gap", "blocks_publish", "publish_block"),
+  rule(170, "G5", "P5", "集团存量数据待补齐", "检查对象为集团客户，但「旗下我司存量客户数」字段缺失。", "制度已有频次口径；需补齐集团旗下存量客户数后自动计算。", ["EV-GROUP", "EV-RULE-GAP"], "rule_gap", "blocks_publish", "publish_block"),
   rule(180, "G5", "R13", "集团客户小存量大敞口每年两次", "客户类型为集团，旗下存量客户数不超过3，但风险敞口余额大于10亿元。", "每年2次现场检查，不安排非现场检查。", ["EV-GROUP", "EV-CONFIRMED-DEVIATION"], "covered", "can_publish", "frequency"),
   rule(200, "G6", "R10", "外部/协同B大额敞口检查", "外部或协同B客户，风险敞口余额大于3亿元。", "全年2次现场检查，并原则上安排1次非现场检查。", ["EV-EXTERNAL-TIERS"], "covered", "can_publish", "frequency"),
   rule(210, "G6", "R11", "外部/协同B中额敞口检查", "外部或协同B客户，风险敞口余额大于1亿元且不超过3亿元。", "每年1次现场检查，并原则上安排1次非现场检查。", ["EV-EXTERNAL-TIERS"], "covered", "can_publish", "frequency"),

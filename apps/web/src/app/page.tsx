@@ -82,8 +82,8 @@ function GenerationProgressOverlay({
       <section className="generation-dialog" role="dialog" aria-modal="true" aria-label="生成正式排期">
         <div className="generation-head">
           <div>
-            <h2>{state.status === "success" ? `${planMeta.title}草案已生成` : state.status === "error" ? "生成排期失败" : `正在生成${planMeta.title}`}</h2>
-            <p>{planMeta.helper} 自动生成后先进入待人工审核。</p>
+            <h2>{state.status === "success" ? `${planMeta.title}已生成` : state.status === "error" ? "生成排期失败" : `正在生成${planMeta.title}`}</h2>
+            <p>{planMeta.helper}</p>
           </div>
           {state.status !== "running" ? (
             <button className="icon-button" aria-label="关闭生成面板" onClick={onClose} type="button">
@@ -114,7 +114,14 @@ function GenerationProgressOverlay({
               <div><span>待人工</span><strong>{run.audit.pendingManual}</strong></div>
               <div><span>硬冲突</span><strong>{run.audit.hardConflicts}</strong></div>
             </div>
-            <p className="form-hint">自动生成不等于发布，请在排期页审核并按需调整后再发布。</p>
+            {/* 生成正式计划就是发布这个动作本身（见 scheduler.ts 的说明），界面上已没有
+                「再发布」这一步。此前这里写死「请…再发布」，和紧邻的「审核状态：已人工审核」
+                自相矛盾，也把人指向一个不存在的动作。 */}
+            <p className="form-hint">
+              {run.reviewStatus === "needs_review"
+                ? "这是试算草案，不构成正式计划；在排期页审核并按需调整。"
+                : `已作为 ${run.planPeriod.year} 年度正式计划留痕${run.reviewedBy ? `，操作人 ${run.reviewedBy}` : ""}。仍可在排期页调整，改动会记入留痕。`}
+            </p>
             {run.audit.pendingManual ? <p className="form-hint">仍有 {run.audit.pendingManual} 项待人工提示，已进入排期待办队列。</p> : null}
             <div className="inline-actions generation-actions">
               <button className="button primary" onClick={onViewSchedule} type="button">

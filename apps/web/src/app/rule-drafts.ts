@@ -188,7 +188,7 @@ export const pendingDecisionTitleMap: Record<string, PendingDecisionTitle> = {
   P5: {
     problemType: "基础数据待补齐",
     subject: "集团检查对象",
-    confirmationTarget: "member_count / 集团旗下存量客户数"
+    confirmationTarget: "集团旗下存量客户数"
   },
   R15: {
     problemType: "检查安排待确认",

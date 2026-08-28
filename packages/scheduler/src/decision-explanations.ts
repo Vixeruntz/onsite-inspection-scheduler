@@ -39,6 +39,20 @@ const labels = {
     leaseback: "回租",
     direct_lease: "直租",
     factoring: "保理"
+  },
+  partyType: {
+    lessee: "承租人",
+    group: "集团",
+    guarantor: "担保人"
+  },
+  planCycle: {
+    annual: "年度检查计划",
+    q1_new: "一季度新增项目计划",
+    h1_new: "上半年新增项目计划"
+  },
+  checkType: {
+    onsite: "现场检查",
+    offsite: "非现场检查"
   }
 } as const;
 
@@ -67,9 +81,23 @@ const stepQuestions: Record<DecisionLog["step"], string> = {
   override: "是否有人对系统建议做过人工调整？"
 };
 
+/**
+ * 五步依据卡片上的「关键事实」是给业务看的，不是技术追溯——技术追溯在 trace 里。
+ * 缺译名的键此前会退回英文原名，于是每个项目的卡片上都并排出现
+ * 「集团存量客户数：未填」和「memberCount：未填」，同一个事实中英各说一遍。
+ */
 const factLabels: Record<string, string> = {
   exposureBalance: "风险敞口",
   exposureInit: "初始敞口",
+  creditStart: "授信开始日",
+  partyType: "检查对象",
+  relatedPartyStockCount: "担保人/母公司旗下存量客户数",
+  manualFrequencyRequested: "要求人工配置次数",
+  checkType: "检查形式",
+  planCycle: "计划类型",
+  groupId: "归属集团",
+  windowStart: "计划窗口起",
+  windowEnd: "计划窗口止",
   isSettledThisYear: "当年结清",
   isNewWithin1y: "当年新增短期限",
   isOverdue: "是否逾期",
@@ -119,6 +147,9 @@ const formatValue = (key: string, value: unknown): string => {
   if (key === "riskGrade" && typeof value === "string") return labels.riskGrade[value as keyof typeof labels.riskGrade] ?? value;
   if (key === "industry" && typeof value === "string") return labels.industry[value as keyof typeof labels.industry] ?? value;
   if (key === "bizType" && typeof value === "string") return labels.bizType[value as keyof typeof labels.bizType] ?? value;
+  if (key === "partyType" && typeof value === "string") return labels.partyType[value as keyof typeof labels.partyType] ?? value;
+  if (key === "planCycle" && typeof value === "string") return labels.planCycle[value as keyof typeof labels.planCycle] ?? value;
+  if (key === "checkType" && typeof value === "string") return labels.checkType[value as keyof typeof labels.checkType] ?? value;
   if (key === "hospitalType" && value === "public_hospital") return "公立医院";
   if (key === "hospitalType" && value === "private_hospital") return "民营医院";
   if (key === "halfReq" && value === "H1") return "上半年";
@@ -130,9 +161,21 @@ const formatValue = (key: string, value: unknown): string => {
   return String(value);
 };
 
+/**
+ * 这几个键不是漏了译名，是同一张抽屉里另有更好的表达，再列一遍只是噪音：
+ *  - projectTags：「标签归一」卡片已经把标签显示成中文名了
+ *  - priority：「匹配链位置 第 3/7 步」和「未命中的更高优先级」已经说清
+ *  - maintainerId / memberCount：与 maintainer / groupMemberCount 是同一个事实
+ */
+const redundantFactKeys = new Set(["projectTags", "priority", "maintainerId", "memberCount"]);
+
+/** 计划窗口只对季度/半年新增计划有意义，年度计划下恒为空，空了就别占一行。 */
+const isEmptyWindow = (key: string, value: unknown) =>
+  (key === "windowStart" || key === "windowEnd") && (value === null || value === undefined || value === "");
+
 const factsFrom = (record: Record<string, unknown>) =>
   Object.entries(record)
-    .filter(([, value]) => value !== undefined)
+    .filter(([key, value]) => value !== undefined && !redundantFactKeys.has(key) && !isEmptyWindow(key, value))
     .map(([key, value]) => ({
       label: factLabels[key] ?? key,
       value: formatValue(key, value)

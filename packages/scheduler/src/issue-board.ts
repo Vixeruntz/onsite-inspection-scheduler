@@ -86,13 +86,17 @@ export const createIssueBoard = ({ run, projects, ruleDrafts = [], people = [] }
   for (const task of run.tasks.filter((item) => item.status === "manual_needed" || item.status === "unplaceable")) {
     const taskRuleHit = run.decisionLogs.find((log) => log.taskId === task.id)?.ruleHit ?? null;
     if (taskRuleHit === "RULE_GAP" || dataGapRules.has(taskRuleHit ?? "")) continue;
+    // 待人工的原因本来就算出来了（taskRuleHit），却只写「需要人工确认：开始日期」——
+    // 真实样表 74 条待人工背后是 5 类完全不同的决定，其中 46 条资产部自己拍板、
+    // 28 条要找业务部门。汇总层不写原因，业务既没法分诊也没法分派。
+    const manualReason = businessRuleByTechnicalId(taskRuleHit)?.businessTitle;
     issues.push({
       id: `manual_confirm-${task.id}`,
       kind: "manual_confirm",
       severity: "warn",
       title: task.projectName,
       objectLabel: `${task.projectId} · ${checkTypeLabel(task)}`,
-      description: `需要人工确认：${missingTaskItems(task)}。`,
+      description: manualReason ? `${manualReason}：需确认${missingTaskItems(task)}。` : `需要人工确认：${missingTaskItems(task)}。`,
       requiredAction: "到排期方案中确认负责人或开始日期，并保留人工处理原因。",
       technicalRuleId: taskRuleHit,
       projectIds: [task.projectId],

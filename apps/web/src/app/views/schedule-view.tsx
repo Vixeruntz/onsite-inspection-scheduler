@@ -394,7 +394,9 @@ export function ProjectMatrix({
                       ))}
                     </div>
                   </td>
-                  <td>{firstTask ? assigneeDisplayNameForTask(firstTask, personById, personByName) : "待人工"}</td>
+                  {/* 没有任务只有一种情况：本年免检/不入池。此前一律显示「待人工」，
+                      同一行右边写着「免检/不入池」，左边却像在等人派活。 */}
+                  <td>{firstTask ? assigneeDisplayNameForTask(firstTask, personById, personByName) : "无需安排"}</td>
                   <td>
                     {todoByProject.get(row.project.id)
                       ? <ProjectTodoCell todo={todoByProject.get(row.project.id)!} onNavigate={onNavigate} />
@@ -1667,7 +1669,7 @@ export function ScheduleView({
       {routeState.run ? (
         <div className={`action-message ${editState.editable ? "success" : "warn"}`}>
           {editState.editable
-            ? `${run.status === "archived" ? "正在查看归档排期" : "已生成正式排期草案"}，${editState.reason}`
+            ? `${run.status === "archived" ? "正在查看归档排期" : "已生成正式计划"}，${editState.reason}`
             : editState.reason}
         </div>
       ) : null}

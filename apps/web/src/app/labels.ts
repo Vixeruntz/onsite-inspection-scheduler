@@ -104,26 +104,6 @@ export const businessFieldLabel = (field?: string | null) => {
   return field ? labels[field] ?? field : "整行";
 };
 
-export const projectChangeStatusLabel = (status: string) => {
-  const labels: Record<string, string> = {
-    in_pool: "已纳入项目池",
-    pending_review: "待确认",
-    confirmed: "已确认",
-    ignored: "不纳入"
-  };
-  return labels[status] ?? status;
-};
-
-export const projectChangeTypeLabel = (type: string) => {
-  const labels: Record<string, string> = {
-    added: "新增",
-    changed: "变更",
-    removed: "移出",
-    unchanged: "无变化"
-  };
-  return labels[type] ?? "其他变化";
-};
-
 export const poolLabels: Record<AssigneePoolMode, string> = {
   asset5: "核心检查人员池",
   asset7: "资产管理部主责池",

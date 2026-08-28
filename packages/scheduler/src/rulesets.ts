@@ -207,7 +207,7 @@ export const defaultRuleSet: RuleSet = {
           { field: "groupMemberCount", op: "is_null" }
         ]
       },
-      then: { gap: true, reason: "集团检查对象缺少 member_count（旗下我司存量客户数）" },
+      then: { gap: true, reason: "集团检查对象缺少「旗下我司存量客户数」" },
       source: "待业务确认 P5"
     }),
     rule({

@@ -22,7 +22,7 @@ describe("排期导出", () => {
     expect([schedule!.name, basis!.name, fields!.name]).toEqual(["检查排期表", "排期依据表", "字段说明"]);
   });
 
-  it("检查排期表只用业务语言，十列", () => {
+  it("检查排期表只用业务语言", () => {
     expect(Object.keys(schedule!.rows[0]!)).toEqual([
       // 编号保留：业务和系统之间就是用 T14 这样的编号对话，客户名相近时靠它消歧
       "项目编号",
@@ -30,13 +30,25 @@ describe("排期导出", () => {
       "开始日期",
       "结束日期",
       "客户名称",
-      "融资项目名称",
       "检查形式",
       "第几次",
       "状态",
       // 保留：取值是「系统生成 / 人工调整」，审计要看这条日期有没有人改过
       "排期来源"
     ]);
+  });
+
+  /**
+   * 真实样表 22 列里没有「融资项目名称」这个概念（业务以商业伙伴名称为准），
+   * 之前这列在下发文件里 304/304 全空。空列比没有列更糟：业务以为漏填了。
+   * 导入器仍支持 项目名称/合同名称 等别名，所以是按需出列，不是删列。
+   */
+  it("融资项目名称：整列无值时不出这一列，有值时出", () => {
+    expect(Object.keys(schedule!.rows[0]!)).not.toContain("融资项目名称");
+
+    const named = demoProjects.map((project, index) => (index === 0 ? { ...project, projectName: "某某融资租赁合同" } : project));
+    const [namedSchedule] = scheduleToWorkbook(run, named);
+    expect(Object.keys(namedSchedule!.rows[0]!)).toContain("融资项目名称");
   });
 
   it("剔除了引擎内部概念——业务读不懂 balanced / manual_override 这些", () => {

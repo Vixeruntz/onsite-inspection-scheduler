@@ -189,10 +189,27 @@ const scheduleRow = (task: Task, project: Project | undefined): WorkbookRow => (
   排期来源: slotSourceLabel[task.slotSource]
 });
 
+/**
+ * 真实样表 22 列里没有「融资项目名称」这个概念——业务以「商业伙伴名称」为准，
+ * 于是这一列在两份下发文件里 100% 为空。导入器仍支持 项目名称/合同名称 等别名，
+ * 别的表可能有值，所以不是删掉列，而是整列无值时不出这一列：空列比没有列更糟。
+ */
+const optionalScheduleColumns = ["融资项目名称"];
+
+const withoutEmptyColumns = (rows: WorkbookRow[], optionalKeys: string[]): WorkbookRow[] => {
+  const blank = optionalKeys.filter((key) => rows.every((row) => !String(row[key] ?? "").trim()));
+  if (!blank.length) return rows;
+  return rows.map((row) => {
+    const next = { ...row };
+    for (const key of blank) delete next[key];
+    return next;
+  });
+};
+
 /** 下发给检查人：按负责人、再按开始日期排。回答的是「我什么时候去查谁」。 */
 export const scheduleSheetRows = (run: SchedulingRun, projects: Project[]): WorkbookRow[] => {
   const projectById = projectMapFrom(projects);
-  return run.tasks
+  const rows = run.tasks
     .map((task) => scheduleRow(task, projectById.get(task.projectId)))
     .sort(
       (a, b) =>
@@ -200,6 +217,7 @@ export const scheduleSheetRows = (run: SchedulingRun, projects: Project[]): Work
         String(a.开始日期).localeCompare(String(b.开始日期)) ||
         String(a.客户名称).localeCompare(String(b.客户名称), "zh-CN")
     );
+  return withoutEmptyColumns(rows, optionalScheduleColumns);
 };
 
 const makeScheduleRows = (run: SchedulingRun, context: WorkbookContext): WorkbookRow[] =>
@@ -351,7 +369,6 @@ const fieldRows: WorkbookRow[] = [
   { 字段: "发布摘要", 说明: "展示年度、项目分类、任务数量、待人工和冲突数量；不作为发布审批结论。" },
   { 字段: "正式排期", 说明: "执行主表，只保留项目、检查形式、日期、负责人、状态和时间依据。" },
   { 字段: "客户名称", 说明: "检查以客户为单位（细则第八条）。同一客户的多笔融资合并为一次检查，任务挂在代表项目上。" },
-  { 字段: "融资项目名称", 说明: "该客户名下的具体融资项目；同一客户可有多笔。" },
   { 字段: "排期来源", 说明: "系统生成＝按规则自动排出；人工调整＝有人改过负责人、日期、检查形式或次数，详见审计留痕。" },
   { 字段: "待人工处理", 说明: "该任务还缺负责人、开始日期或可用完整工作周，发布前需要处理。" },
   { 字段: "项目规则说明", 说明: "说明每个项目的频次来源、阻断或待人工原因。" },
@@ -381,7 +398,7 @@ const basisSheetRows = (run: SchedulingRun, projects: Project[]): WorkbookRow[] 
     if (!current.includes(label)) frequencyRules.set(log.projectId, [...current, label]);
   }
 
-  return [...byProject.entries()]
+  const rows = [...byProject.entries()]
     .map(([projectId, tasks]) => {
       const project = projectById.get(projectId);
       const live = tasks.filter((task) => task.status !== "exempted");
@@ -411,6 +428,7 @@ const basisSheetRows = (run: SchedulingRun, projects: Project[]): WorkbookRow[] 
       };
     })
     .sort((a, b) => String(a.客户名称).localeCompare(String(b.客户名称), "zh-CN"));
+  return withoutEmptyColumns(rows, optionalScheduleColumns);
 };
 
 const scheduleFieldRows: WorkbookRow[] = [
