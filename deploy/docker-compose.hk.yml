@@ -1,0 +1,65 @@
+# 香港公网部署（不需要 ICP 备案）。
+#
+# 为什么是独立文件而不是 docker-compose.yml 的 overlay：compose 合并多个 -f 时
+# ports 是**追加**不是替换，根目录那份的 "3000:3000" 会留下来，等于在 TLS 旁边
+# 又开了一个明文入口，口令会走明文传输。独立一份，端口根本不发布。
+#
+# 用法（在仓库根目录执行）：
+#   cp deploy/hongkong.env.example .env
+#   # 编辑 .env 填好域名和三个口令/令牌
+#   docker compose -f deploy/docker-compose.hk.yml up -d --build
+#
+# 前置条件：
+#   1. 一个域名的 A 记录指向这台机器的公网 IP（香港机器不需要备案，域名在哪注册都行）
+#   2. 安全组放行 80 和 443（80 用于 Let's Encrypt 签发，不能只开 443）
+
+services:
+  app:
+    build:
+      context: ..
+      dockerfile: Dockerfile
+    container_name: onsite-inspection-scheduler
+    environment:
+      NODE_ENV: production
+      PORT: "3000"
+      HOSTNAME: 0.0.0.0
+      NEXT_TELEMETRY_DISABLED: "1"
+      NEXT_PUBLIC_API_BASE_URL: /api/backend
+      API_BASE_URL: http://127.0.0.1:3000/api/backend
+      # 三道认证缺一不可，详见 README「接口鉴权」。
+      WORKSPACE_UI_PASSWORD: ${WORKSPACE_UI_PASSWORD:?必须设置界面口令，否则任何人打开域名即可进入}
+      WORKSPACE_ACCESS_TOKEN: ${WORKSPACE_ACCESS_TOKEN:?必须设置接口令牌}
+      WORKSPACE_ADMIN_TOKEN: ${WORKSPACE_ADMIN_TOKEN:?必须设置管理员令牌}
+      WORKSPACE_SESSION_SECRET: ${WORKSPACE_SESSION_SECRET:-}
+      # 落在持久卷上。不设这个变量应用会拒绝启动，不会静默把数据只留在内存里。
+      WORKSPACE_STATE_PATH: /data/workspace-state.json
+      # 工作区状态是进程内单例 + 文件持久化，没有跨实例协调。
+      # 副本数必须保持 1，否则会劈成互不可见的多份数据。
+      WORKSPACE_REPLICAS: "1"
+    volumes:
+      - onsite-workspace-data:/data
+    # 不发布端口：只有同一个 compose 网络里的 caddy 能连它，公网进不来。
+    expose:
+      - "3000"
+    restart: unless-stopped
+
+  caddy:
+    image: caddy:2-alpine
+    container_name: onsite-inspection-caddy
+    depends_on:
+      - app
+    environment:
+      SITE_DOMAIN: ${SITE_DOMAIN:?必须设置域名，Caddy 靠它签发证书}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    restart: unless-stopped
+
+volumes:
+  onsite-workspace-data:
+  caddy-data:
+  caddy-config:

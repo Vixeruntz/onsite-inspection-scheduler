@@ -141,11 +141,42 @@ npx wrangler secret put WORKSPACE_SESSION_SECRET   # 可选
 实例，`wrangler.jsonc` 里 `max_instances: 1` 再兜一道。这比原先只能靠
 `WORKSPACE_REPLICAS` 打告警更可靠。
 
-### 中国内地访问
+### 中国内地访问：Cloudflare 这条路走不通
 
-普通 `workers.dev` 或 Cloudflare 全球网络部署不等同于中国内地生产可用。若目标用户
-主要在中国内地，需要使用自有域名，并按 Cloudflare China Network 要求完成 ICP
-备案/许可证、域名接入和中国网络开通。未开通前只能作为全球访问或临时演示入口。
+`workers.dev` 和 Cloudflare 全球网络都不等同于中国内地可用。但**这个应用不能靠
+Cloudflare China Network 解决**，原因不是费用或备案，是架构不兼容：
+
+- China Network 需要 Enterprise 套餐外加单独订阅，且每个主域都要有效 ICP 备案/许可证
+- **Durable Objects 和 Containers 都不在 China Network 的可用产品清单里**
+
+而本应用整个跑在 Container 里、用 Durable Object 存快照（见上文两节）。就算买了
+Enterprise、办完备案，也搬不上去。要给内地用户，只能把容器搬离 Cloudflare。
+
+好在应用本身几乎没有 Cloudflare 依赖：`Dockerfile` 是纯 node:22-alpine 的 Next.js
+容器，`snapshot-store.ts` 本来就支持本地磁盘和 S3 兼容对象存储两种持久化。
+`worker/index.ts` 存在的唯一原因就是 Cloudflare Containers 没有持久磁盘——换到有盘
+的机器上，这个文件删掉，挂个卷即可。三道认证都在应用里，不在 worker 里，不受影响。
+
+#### 香港部署（不需要备案）
+
+见 `deploy/docker-compose.hk.yml`。境外服务器不需要 ICP 备案，内地可直接访问。
+
+```bash
+cp deploy/hongkong.env.example .env   # 填域名和口令，.env 已在 .gitignore
+docker compose -f deploy/docker-compose.hk.yml up -d --build
+```
+
+需要一个域名的 A 记录指向该机器，并放行 80/443（80 用于 Let's Encrypt 签发）。
+Caddy 自动签发续期证书，应用端口不对公网发布。
+
+代价要清楚：跨境带宽在高峰期会抖动，且**数据出境**——装真实客户数据前必须先过
+合规。只装测试数据做试用不受此限。
+
+#### 内地部署
+
+需要大陆企业营业执照、境内注册的域名和 ICP 备案。同一个容器镜像，把
+`WORKSPACE_STATE_PATH` 指向云盘，或用四个 `R2_*` 变量对接阿里云 OSS / 腾讯云 COS
+（走 S3 兼容端点，代码不用改）。`deploy/aliyun-sae.env.example` 是阿里云 SAE 的模板。
 
 生产模式可用 `PORT` 覆盖端口：
 

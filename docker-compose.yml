@@ -14,6 +14,10 @@ services:
       # 未设置则工作区接口对所有能访问该地址的人开放；生产必须设置。
       WORKSPACE_ACCESS_TOKEN: ${WORKSPACE_ACCESS_TOKEN:-}
       WORKSPACE_ADMIN_TOKEN: ${WORKSPACE_ADMIN_TOKEN:-}
+      # 界面口令门。未设置时整个口令门不启用——任何能打开这个地址的人直接进工作区。
+      # 上公网必须设置，否则前面两个 token 只挡接口，界面是敞开的。
+      WORKSPACE_UI_PASSWORD: ${WORKSPACE_UI_PASSWORD:-}
+      WORKSPACE_SESSION_SECRET: ${WORKSPACE_SESSION_SECRET:-}
       WORKSPACE_STATE_PATH: /data/workspace-state.json
       # 工作区状态是进程内单例 + 文件持久化，没有跨实例协调。
       # 副本数必须保持 1，否则会劈成互不可见的多份数据。

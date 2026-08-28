@@ -1,0 +1,26 @@
+# Caddy 自动签发并续期 Let's Encrypt 证书，不需要手工管证书。
+# 前提是 SITE_DOMAIN 的 A 记录已经指向本机，且 80/443 都放行。
+
+{$SITE_DOMAIN} {
+	encode zstd gzip
+
+	# 应用自己会在生产模式给会话 cookie 加 Secure，浏览器到 Caddy 这一段是 HTTPS，
+	# Caddy 到 app 那一段在 compose 内网，不出宿主机。
+	reverse_proxy app:3000
+
+	header {
+		# 跨境链路上运营商注入内容的情况并不罕见，显式声明不允许被嵌套和嗅探。
+		X-Frame-Options "DENY"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "same-origin"
+		Strict-Transport-Security "max-age=31536000"
+		-Server
+	}
+
+	log {
+		output file /data/access.log {
+			roll_size 10MiB
+			roll_keep 5
+		}
+	}
+}
