@@ -9,7 +9,7 @@
 
 import { labelMaps, type DecisionExplanation, type IssueBoard, type Person, type Project, type SchedulingRun, type TagDefinition, type Task } from "@inspection/domain";
 import { conflictKey, createDecisionExplanations, explainAssignmentBasis } from "@inspection/scheduler";
-import { AlertTriangle, CalendarDays, Check, ChevronRight, ListFilter, Lock, Search, ShieldCheck, X } from "lucide-react";
+import { AlertTriangle, CalendarDays, Check, ChevronRight, Download, ListFilter, Lock, Search, ShieldCheck, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { monthTaskClasses, projectStatus, stepStatus, tasksForProject } from "../../lib/demo";
 import { businessRuleLabel, checkTypeText, citationLabel, compactDocName, isManualTask, manualDecisionBasis, runEditState, taskMissingItems, taskShortTitle, taskStatusLabel } from "../labels";
@@ -328,7 +328,16 @@ export function ProjectMatrix({
           <h2>{filterMode === "manual" ? "待人工项目矩阵" : "项目规则覆盖矩阵"}</h2>
           <span>筛选、搜索与下方列表同步生效 · 当前显示 {rows.length} 个项目</span>
         </div>
-        {hasActiveControls ? <span className="schedule-result-badge">已筛选</span> : <span className="schedule-result-badge neutral">全量</span>}
+        <div className="inline-actions">
+          {hasActiveControls ? <span className="schedule-result-badge">已筛选</span> : <span className="schedule-result-badge neutral">全量</span>}
+          {/* 排期表要下发给检查人、也要报送存档，所以给一个专门的导出——
+              只含业务语言，不带引擎内部概念（时间依据、排期来源那些）。
+              导的是完整方案而不是当前筛选：下发的排期表漏掉几个客户是事故。 */}
+          <a className="button compact-button" href={`/api/export?kind=schedule&runId=${run.id}`} download>
+            <Download size={14} />
+            导出排期表
+          </a>
+        </div>
       </div>
       {filterBar}
       <div className="filters schedule-result-toolbar">

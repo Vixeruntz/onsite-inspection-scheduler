@@ -243,15 +243,37 @@ button {
 .publish-metric-groups {
   display: flex;
   flex-wrap: wrap;
-  align-items: flex-start;
-  gap: 10px 20px;
+  align-items: stretch;
+  gap: 10px;
   margin-top: 12px;
 }
 
+/* 两组用同一个容器样式，边界才立得住。此前只有两行小字当标签，
+   阻断组 4 个指标挤成两行、不阻断组 1 个单独一行，宽高不一，看起来不像一对。 */
 .publish-metric-group {
   display: grid;
-  gap: 5px;
+  gap: 6px;
+  align-content: start;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  padding: 9px 11px;
+  background: #fbfcfd;
 }
+
+.publish-metric-group .publish-metrics {
+  flex-wrap: nowrap;
+}
+
+/* 发布状态跟在标题下面一行，不再单独占一颗元素。 */
+.hero-state {
+  display: inline-block;
+  margin-right: 8px;
+  font-weight: 600;
+}
+
+.hero-state.primary { color: #1f7a4d; }
+.hero-state.warn { color: #8a6516; }
+.hero-state.danger { color: #b3261e; }
 
 .publish-metric-group-label {
   font-size: 12px;
@@ -4094,6 +4116,61 @@ details.decision-item:not([open]) {
   待人工任务的二选一。这块曾经是两个 <span class="chip">「安排检查 / 本年不安排」，
   看着像开关、其实点不动，业务因此找不到确认在哪。现在是两个真按钮。
 */
+/* 待办每组只铺三条，其余折成这一行。首页不该是一条走不完的长廊。 */
+.home-todo-more {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  align-self: flex-start;
+  margin-top: 2px;
+  font-size: 12.5px;
+  color: #0f7578;
+  text-decoration: none;
+}
+
+.home-todo-more:hover { text-decoration: underline; }
+
+/* 顶栏的在途指示。顶栏是 sticky 的，滚到哪都看得见——
+   此前每次写操作都要重拉整个工作区，界面上却没有任何迹象。 */
+.pending-indicator {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-left: 10px;
+  font-size: 12px;
+  color: #8a6516;
+}
+
+.pending-indicator::before {
+  content: "";
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #d99a2b;
+  animation: pending-pulse 1s ease-in-out infinite;
+}
+
+@keyframes pending-pulse {
+  0%, 100% { opacity: 0.35; }
+  50% { opacity: 1; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pending-indicator::before { animation: none; opacity: 1; }
+}
+
+/* 动作结果紧贴按钮。放远了等于没有——用户点完看不到，就当没反应。 */
+.inline-result {
+  display: inline-flex;
+  align-items: center;
+  font-size: 12px;
+  line-height: 1.4;
+  max-width: 320px;
+}
+
+.inline-result.success { color: #1f7a4d; }
+.inline-result.error { color: #b3261e; }
+
 /*
   「可生成正式计划」是状态，不是动作——真正的动作是那三颗「生成…计划」按钮。
   画成状态而不是按钮，是因为此前它长得像按钮却没有 onClick，用户会一直点它。

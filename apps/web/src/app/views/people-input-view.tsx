@@ -11,6 +11,7 @@ import { ListFilter, Search, ShieldCheck, UserCog } from "lucide-react";
 import { MetricAction, scrollToSectionElement } from "../ui/primitives";
 import { PersonFieldSection, PersonPoolFilter, PersonSchedulingReadiness, personSchedulingReadiness, requirement, responsibilityRoleNames } from "../readiness";
 import { WorkspaceRequest } from "../workspace-client";
+import { readableApiError } from "../rule-drafts";
 import { personResponsibilityLabels, poolDescriptions, poolLabels, poolOrder } from "../labels";
 import { parseNumberList, personSpecialtyGroups } from "../schedule-model";
 import { statusLabel } from "../../lib/demo";
@@ -277,6 +278,7 @@ export function PeopleInputView({
   const [selectedPerson, setSelectedPerson] = useState<Person | null>(null);
   const [isPeopleDrawerOpen, setIsPeopleDrawerOpen] = useState(false);
   const [validationMessage, setValidationMessage] = useState("");
+  const [rosterMessage, setRosterMessage] = useState("");
   const tableSectionRef = useRef<HTMLElement | null>(null);
   const readinessByPerson = useMemo(
     () => new Map(people.map((person) => [person.id, personSchedulingReadiness(person, projects, poolFilter, planning.year)])),
@@ -359,8 +361,19 @@ export function PeopleInputView({
     setIsPeopleDrawerOpen(true);
     setValidationMessage("请补充人员基础信息、人员池、制度职责和产能字段。");
   };
+  /**
+   * 此前这里只有一行 await request(...)：没有提示、没有失败处理，
+   * 点完之后界面上没有任何迹象，用户看到的就是「点了没反应」。
+   * 失败时 promise 还是未捕获的。
+   */
   const confirmRoster = async () => {
-    await request(`/planning-years/${planning.year}/people/versions/confirm`, { method: "POST" });
+    setRosterMessage("");
+    try {
+      await request(`/planning-years/${planning.year}/people/versions/confirm`, { method: "POST" });
+      setRosterMessage("人员信息已确认，准备闸门已按最新人员数据校验。");
+    } catch (error) {
+      setRosterMessage(error instanceof Error ? readableApiError(error.message) : "确认人员信息失败，请稍后重试。");
+    }
   };
   const statusOptions: Array<{ value: PersonReadinessFilter; label: string }> = [
     { value: "all", label: "全部" },
@@ -443,6 +456,9 @@ export function PeopleInputView({
               <ShieldCheck size={15} />
               确认人员信息
             </button>
+            {rosterMessage ? (
+              <span className={`inline-result ${rosterMessage.includes("失败") ? "error" : "success"}`}>{rosterMessage}</span>
+            ) : null}
           </div>
         </div>
         <div className="people-metrics">

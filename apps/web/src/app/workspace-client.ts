@@ -28,7 +28,8 @@ import {
   evidenceForRule,
   evidenceLibrary as fallbackEvidenceLibrary
 } from "@inspection/scheduler";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { readableApiError } from "./rule-drafts";
 import { workspace as fallbackWorkspace } from "../lib/demo";
 import { runStatusLabel } from "./labels.js";
 import { viewMetaBase, type View } from "./routing.js";
@@ -234,6 +235,38 @@ export const getViewMeta = (view: View, run: SchedulingRun) =>
       }
     : viewMetaBase[view];
 
+/**
+ * 在途请求的去重与计数。
+ *
+ * 抽成不依赖 React 的纯对象，是为了能直接测——vitest 跑在 node 环境，没有 jsdom，
+ * 测不了 hook。而这段逻辑正是本次改动的核心，不测等于没做。
+ *
+ * key 为 null 时不参与去重（用于 FormData 上传）。
+ */
+export const createInFlightTracker = () => {
+  const inFlight = new Map<string, Promise<unknown>>();
+  return {
+    run: <T,>(key: string | null, start: () => Promise<T>, onCount: (delta: number) => void): Promise<T> => {
+      if (key !== null) {
+        const existing = inFlight.get(key);
+        // 命中时返回同一个 Promise 而不是吞掉：有十几个调用点依赖返回值，
+        // 返回 undefined 会让它们直接崩。共享结果的语义也更对——
+        // 双击「新增项目」应当拿到同一条记录，而不是各拿一条。
+        if (existing) return existing as Promise<T>;
+      }
+      onCount(1);
+      const task = start().finally(() => {
+        if (key !== null) inFlight.delete(key);
+        onCount(-1);
+      });
+      if (key !== null) inFlight.set(key, task);
+      return task;
+    },
+    /** 供测试断言用：当前在途条数。 */
+    size: () => inFlight.size
+  };
+};
+
 export const useWorkspaceSummary = () => {
   const [data, setData] = useState<WorkspaceSummary>(fallbackSummary);
   // 操作人标识：归属而非鉴权。共享口令认不出人，这一栏让审计留痕至少记下是谁做的。
@@ -250,6 +283,28 @@ export const useWorkspaceSummary = () => {
   const [loading, setLoading] = useState(true);
   const [needsPassword, setNeedsPassword] = useState(false);
   const [message, setMessage] = useState("正在连接后台业务数据");
+  /**
+   * 在途写操作的条数。顶栏据此显示「保存中…」。
+   *
+   * 为什么放在共享层而不是让每个调用点自己做：此前「正在进行 / 成功 / 失败」
+   * 全靠 27 个调用点各自实现，做漏了 22 个。而 request() 内部还会 await refresh()
+   * 重拉整个工作区（线上 2.3–4.2 秒），这段时间界面上没有任何迹象。
+   * 收在这里，所有调用点一处不改就都有了在途反馈。
+   *
+   * 不复用 loading：它只用在页面副标题，每次操作都闪一下反而更糟。
+   */
+  const [pending, setPending] = useState(0);
+  /**
+   * 同一 (method, path) 的在途请求。
+   *
+   * 用来消除双击重复写入——addProject / addPerson 是非幂等 POST，
+   * 用户在静默窗口里点第二下就会多出一条记录，而编辑器只打开最后一条。
+   *
+   * 关键：命中时返回**同一个 Promise**而不是吞掉。有十几个调用点依赖返回值
+   * （openProjectEditor(project)、setSelectedPerson(person)、navigateTo(generated.id)），
+   * 返回 undefined 会让它们直接崩。共享结果的语义也更对：第二次点击拿到同一条记录。
+   */
+  const inFlight = useRef(createInFlightTracker());
 
   const refresh = async () => {
     try {
@@ -302,7 +357,7 @@ export const useWorkspaceSummary = () => {
     setMessage("已登出，请重新输入共享口令");
   };
 
-  const request = async <T = unknown,>(path: string, options: RequestInit = {}) => {
+  const runRequest = async <T,>(path: string, options: RequestInit) => {
     const isFormData = typeof FormData !== "undefined" && options.body instanceof FormData;
     const headers = new Headers(options.headers as HeadersInit | undefined);
     if (!isFormData && !headers.has("Content-Type")) headers.set("Content-Type", "application/json");
@@ -312,7 +367,11 @@ export const useWorkspaceSummary = () => {
     if (!response.ok) {
       if (workspaceLoadFailure(response.status) === "needsPassword") setNeedsPassword(true);
       const text = await response.text();
-      throw new Error(text || `请求失败 ${response.status}`);
+      const error = new Error(text || `请求失败 ${response.status}`);
+      // 失败兜底：有七个调用点没有 try/catch，不写进共享 message 的话失败会被静默吞掉。
+      // 调用点自己的提示仍然优先——它们捕获后会覆盖成更贴合场景的说法。
+      setMessage(readableApiError(error.message));
+      throw error;
     }
     const text = await response.text();
     const payload = text ? JSON.parse(text) as T : undefined as T;
@@ -320,10 +379,20 @@ export const useWorkspaceSummary = () => {
     return payload;
   };
 
+  const request = <T = unknown,>(path: string, options: RequestInit = {}) => {
+    // FormData 不参与去重：同名文件的两次导入是两件不同的事，内容可能不一样。
+    const isFormData = typeof FormData !== "undefined" && options.body instanceof FormData;
+    return inFlight.current.run<T>(
+      isFormData ? null : `${options.method ?? "GET"} ${path}`,
+      () => runRequest<T>(path, options),
+      (delta) => setPending((count) => Math.max(0, count + delta))
+    );
+  };
+
   useEffect(() => {
     void refresh();
   }, []);
 
-  return { data, loading, needsPassword, message, refresh, request, logout, operator, updateOperator };
+  return { data, loading, pending, needsPassword, message, refresh, request, logout, operator, updateOperator };
 };
 

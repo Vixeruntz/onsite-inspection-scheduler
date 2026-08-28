@@ -167,6 +167,30 @@ const run = async () => {
       detail: `${energyExportResponse.status} ${energyExportBytes.byteLength} bytes, 补录 ${energyRows.length} 行, 说明表=${Boolean(energySheets["填表说明"])}`
     });
 
+    // 排期导出：只验 200 说明不了什么，要验两个工作表都在、列是业务口径、
+    // 且「检查排期表」确实按负责人排好序（下发给检查人的表，排序就是它的用处）。
+    const scheduleExport = await fetchWithRetry(`http://127.0.0.1:${webPort}/api/export?kind=schedule`);
+    const scheduleBytes = new Uint8Array(await scheduleExport.arrayBuffer());
+    const scheduleSheets = scheduleExport.ok ? await readWorkbookSheets(scheduleBytes) : {};
+    const scheduleRows = scheduleSheets["检查排期表"] ?? [];
+    const basisRows = scheduleSheets["排期依据表"] ?? [];
+    const owners = scheduleRows.map((row) => String(row["负责人"] ?? ""));
+    const sortedByOwner = [...owners].sort((a, b) => a.localeCompare(b, "zh-CN"));
+    const scheduleColumns = Object.keys(scheduleRows[0] ?? {});
+    checks.push({
+      name: "web-export-schedule",
+      ok:
+        scheduleExport.status === 200 &&
+        scheduleRows.length > 0 &&
+        basisRows.length > 0 &&
+        basisRows.length < scheduleRows.length &&
+        owners.join("|") === sortedByOwner.join("|") &&
+        !scheduleColumns.includes("时间依据") &&
+        !scheduleColumns.includes("待人工处理") &&
+        scheduleColumns.includes("状态"),
+      detail: `${scheduleExport.status} ${scheduleBytes.byteLength} bytes, 排期 ${scheduleRows.length} 行/${scheduleColumns.length} 列, 依据 ${basisRows.length} 行, 按负责人有序=${owners.join("|") === sortedByOwner.join("|")}`
+    });
+
     // 法定节假日：手工录入的日历必须落进工作区快照。日历原本是 scheduler 里
     // 一个模块级内存 Map，不进快照的话重启即丢——而且不报错，只会把现场检查
     // 排进真实假期。这里连快照一起验，只验接口 200 说明不了问题。

@@ -22,6 +22,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { RuleUrlPanel } from "../routing";
 
 import { RuleMapStrip } from "../ui/primitives";
+import { HolidayCalendarPanel } from "./holiday-calendar-panel";
 
 export type RuleActionPanelMode = RuleUrlPanel | "submit";
 
@@ -135,6 +136,7 @@ export function RulesInputView({
   const ruleIssuesRef = useRef<HTMLDivElement | null>(null);
   const registryRef = useRef<HTMLDetailsElement | null>(null);
   const coverageRef = useRef<HTMLDetailsElement | null>(null);
+  const holidayRef = useRef<HTMLDetailsElement | null>(null);
   const impactedCount = (item: BusinessRuleItem) => rules[item.technicalRuleId] ?? 0;
   const draftByRule = useMemo(() => new Map(ruleDrafts.map((draft) => [draft.technicalRuleId, draft])), [ruleDrafts]);
   const suggestionByRule = useMemo(
@@ -505,6 +507,16 @@ export function RulesInputView({
           onClose={() => setIsRuleDrawerOpen(false)}
         />
       </RuleHandlingDrawer>
+
+      {/*
+        法定节假日归到规则维护页：它是排期的基础数据（决定哪些周可用），
+        和检查口径同属「排期依据」。此前放在首页展开着，占了 23% 篇幅，
+        而它一年只在做年度计划时用一次。
+      */}
+      <details className="context-panel" open={routeState.section === "holidayCalendar" ? true : undefined} ref={holidayRef}>
+        <summary>法定节假日与调休安排</summary>
+        <HolidayCalendarPanel planningYear={planning.year} request={request} />
+      </details>
 
       <details className="context-panel" open={routeState.section === "ruleCoverage" ? true : undefined} ref={coverageRef}>
         <summary>规则地图、制度依据、标签体系和覆盖统计</summary>

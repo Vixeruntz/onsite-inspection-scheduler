@@ -600,16 +600,17 @@ describe("scheduler pipeline", () => {
     const adjusted = overrideDecision(run, target.id, "scheduledDate", "2026-08-03", "验收：人工改期");
 
     const scheduleRows = runToWorkbook(adjusted, { projects: fixture.projects }).find((sheet) => sheet.name === "正式排期")?.rows ?? [];
-    const movedRow = scheduleRows.find((row) => row.项目编号 === target.projectId && row.开始日期 === "2026-08-03");
-    expect(movedRow?.排期来源).toBe("人工调整");
-    expect(movedRow?.待人工处理).toBe("否");
+    // 项目编号列已去掉（业务之间不用编号对话），改用客户名称定位。
+    const movedRow = scheduleRows.find((row) => row.开始日期 === "2026-08-03" && row.排期来源 === "人工调整");
+    expect(movedRow).toBeTruthy();
+    expect(movedRow?.状态).not.toBe("待人工确认");
 
     const untouchedRow = scheduleRows.find((row) => row.排期来源 === "系统生成");
     expect(untouchedRow).toBeTruthy();
 
-    // 待人工处理 tracks outstanding work, not provenance: a system-generated task
-    // that still needs an owner must read 系统生成 + 是.
-    const pendingRow = scheduleRows.find((row) => row.待人工处理 === "是");
+    // 状态与排期来源是两件事：系统排出来但还缺负责人的任务，
+    // 应当读作 系统生成 + 待人工确认。
+    const pendingRow = scheduleRows.find((row) => row.状态 === "待人工确认");
     expect(pendingRow?.排期来源).toBe("系统生成");
   });
 

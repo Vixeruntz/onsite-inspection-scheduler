@@ -1,9 +1,10 @@
-import { createFiftyProjectWorkspace, createIssueBoard, createTagCoverageSummary } from "@inspection/scheduler";
+import { createFiftyProjectWorkspace, createIssueBoard, createRuleSystemMap, createTagCoverageSummary } from "@inspection/scheduler";
 import { renderToString } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { ProjectInputView } from "./project-input-view";
 import { ScheduleView } from "./schedule-view";
 import { TasksView } from "./capacity-views";
+import { ReadinessCenter } from "./readiness-view";
 
 /**
  * 各主视图能不能渲染出来。
@@ -85,5 +86,52 @@ describe("主视图渲染冒烟", () => {
   it("执行追踪页", () => {
     const html = renderToString(<TasksView run={run} onNavigate={noop} />);
     expect(html).toContain("任务执行");
+  });
+});
+
+describe("首页渲染冒烟", () => {
+  /**
+   * 首页此前零测试覆盖，而它是最常看的页面。
+   * 这里盯住两条刚修掉的毛病，避免回潮。
+   */
+  const html = renderToString(
+    <ReadinessCenter
+      planning={workspace.planningYear}
+      run={run}
+      projects={workspace.projects}
+      people={workspace.people}
+      issueBoard={issueBoard}
+      systemMap={createRuleSystemMap()}
+      tagCoverage={tagCoverage}
+      routeState={{}}
+      generationBusy={false}
+      onGenerateOfficial={noop}
+      onNavigate={noop}
+      request={request}
+    />
+  );
+
+  it("渲染得出来，且带上准备状态", () => {
+    expect(html).toContain("准备状态");
+  });
+
+  it("标题是固定的年度标题，不再拿状态文字当标题", () => {
+    expect(html).toContain(`${workspace.planningYear.year} 年度检查准备`);
+  });
+
+  it("节假日录入区已移出首页——它一年只用一次，却占了 23% 篇幅", () => {
+    expect(html).not.toContain("调休补班");
+    expect(html).not.toContain("一行一个日期");
+  });
+
+  it("待办每组最多铺三条，其余折起来——真实数据有 74 条待人工确认", () => {
+    const cards = html.split('class="home-blocker').length - 1;
+    expect(cards).toBeLessThanOrEqual(3 * 3);
+    expect(html).toContain("查看全部");
+  });
+
+  it("发布状态在首页只出现一次——顶栏已经有一个，此前这里又画了一遍", () => {
+    const occurrences = html.split("可生成正式计划").length - 1;
+    expect(occurrences).toBeLessThanOrEqual(1);
   });
 });

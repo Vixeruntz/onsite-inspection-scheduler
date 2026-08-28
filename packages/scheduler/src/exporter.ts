@@ -139,39 +139,71 @@ const makeCategoryRows = (run: SchedulingRun, context: WorkbookContext): Workboo
   ];
 };
 
-const makeScheduleRows = (run: SchedulingRun, context: WorkbookContext): WorkbookRow[] => {
-  const projectById = projectMapFrom(context.projects);
-  return run.tasks.map((task) => {
-    const project = projectById.get(task.projectId);
-    return {
-      项目编号: task.projectId,
-      项目名称: task.projectName,
-      计划类型: planCycleLabel(run),
-      审核状态: reviewStatusLabel(run),
-      是否当年新增: project?.creditStart?.startsWith(`${run.planPeriod.year}-`) ? "是" : "否",
-      计划时剩余风险敞口: project?.exposureBalance ?? "",
-      客户名称: project?.customerName ?? project?.name ?? "",
-      融资项目名称: project?.projectName ?? "",
-      归属集团: project?.groupName ?? "",
-  客户类型: project ? labelMaps.customerType[project.customerType] : "",
-  风险分类: project ? labelMaps.riskGrade[project.riskGrade] : "",
-  行业: project ? labelMaps.industry[project.industry] : "",
-  业务类型: project ? labelMaps.bizType[project.bizType] : "",
-  检查形式: checkTypeLabel(task.checkType),
-  检查次数: `${task.occurrenceIndex}/${task.occurrenceTotal}`,
-  开始日期: task.status === "exempted" ? "本年不安排" : task.scheduledDate ?? "待人工",
-  结束日期: task.status === "exempted" ? "本年不安排" : task.endDate ?? "待人工",
-  月份: task.status === "exempted" ? "本年不安排" : monthOf(task) ?? "待人工",
+/**
+ * 一条检查任务在业务口径下的状态。
+ *
+ * 原先这里有三列在说同一件事：任务状态、排入状态、待人工处理。业务读表时要在
+ * 三列之间自己对照才知道到底什么情况，而三列还可能互相矛盾。合成一列。
+ */
+const taskBusinessStatus = (task: Task) =>
+  task.status === "exempted"
+    ? "本年不安排"
+    : task.status === "manual_needed" || task.status === "unplaceable"
+      ? "待人工确认"
+      : task.isPlaced
+        ? taskStatusLabel[task.status]
+        : "未排入";
+
+const windowText = (task: Task, field: "scheduledDate" | "endDate") =>
+  task.status === "exempted" ? "本年不安排" : task[field] ?? "待人工确认";
+
+/**
+ * 检查排期表的一行。**这是唯一一份列定义**——完整报告的「正式排期」表和排期页
+ * 单独导出的「检查排期表」都用它。
+ *
+ * 同一件事若有两套列必然漂移，这个仓库被口径漂移坑过（R5 判定曾散在三处）。
+ *
+ * 剔除掉的旧列及理由：
+ * 项目编号保留：业务和系统之间就是用 T14、R5 这样的编号对话的，
+ * 而且客户名称相近时它是唯一能消歧的东西。
+ * - 时间依据：引擎内部概念（balanced / manual_override 这类），业务读不懂。
+ *   排期来源保留——它是「系统生成 / 人工调整」，审计要看这条日期有没有人改过
+ * - 任务状态 / 排入状态 / 待人工处理：三列说同一件事，已合成「状态」
+ * - 计划类型 / 审核状态：每行重复同一个值，改放「发布摘要」页
+ * - 月份：开始日期已经含月份
+ * - 报告引用：执行阶段才有值，排期表里恒为空
+ */
+const scheduleRow = (task: Task, project: Project | undefined): WorkbookRow => ({
+  项目编号: task.projectId,
   负责人: task.assigneeName ?? "待安排",
-  任务状态: taskStatusLabel[task.status],
-  排入状态: task.status === "exempted" ? "人工确认不安排" : task.isPlaced ? "已排入" : "未排入",
-  时间依据: dateBasisLabel[task.dateBasis],
-  排期来源: slotSourceLabel[task.slotSource],
-  待人工处理: task.status === "manual_needed" || task.status === "unplaceable" ? "是" : "否",
-  报告引用: task.reportRef ?? ""
-    };
-  });
+  开始日期: windowText(task, "scheduledDate"),
+  结束日期: windowText(task, "endDate"),
+  客户名称: project?.customerName ?? project?.name ?? task.projectName,
+  融资项目名称: project?.projectName ?? "",
+  检查形式: checkTypeLabel(task.checkType),
+  第几次: `${task.occurrenceIndex}/${task.occurrenceTotal}`,
+  状态: taskBusinessStatus(task),
+  // 保留排期来源：它的取值是「系统生成 / 人工调整」，本来就是业务语言，
+  // 而且是审计要的信息——这条日期是系统排的还是有人改过。
+  // 读不懂的是 时间依据（balanced / manual_override 这类引擎内部取值），那个才该去掉。
+  排期来源: slotSourceLabel[task.slotSource]
+});
+
+/** 下发给检查人：按负责人、再按开始日期排。回答的是「我什么时候去查谁」。 */
+export const scheduleSheetRows = (run: SchedulingRun, projects: Project[]): WorkbookRow[] => {
+  const projectById = projectMapFrom(projects);
+  return run.tasks
+    .map((task) => scheduleRow(task, projectById.get(task.projectId)))
+    .sort(
+      (a, b) =>
+        String(a.负责人).localeCompare(String(b.负责人), "zh-CN") ||
+        String(a.开始日期).localeCompare(String(b.开始日期)) ||
+        String(a.客户名称).localeCompare(String(b.客户名称), "zh-CN")
+    );
 };
+
+const makeScheduleRows = (run: SchedulingRun, context: WorkbookContext): WorkbookRow[] =>
+  scheduleSheetRows(run, context.projects ?? []);
 
 const makeRuleRows = (run: SchedulingRun, context: WorkbookContext): WorkbookRow[] => {
   const projectById = projectMapFrom(context.projects);
@@ -326,6 +358,76 @@ const fieldRows: WorkbookRow[] = [
   { 字段: "人员负荷", 说明: "按负责人统计年度任务和 1-12 月分布。" },
   { 字段: "异常与待人工", 说明: "集中列出待人工、未排入、冲突和建议处理动作。" },
   { 字段: "审计留痕", 说明: "记录规则判断、人工调整、判断结果和业务说明。" }
+];
+
+/**
+ * 报送存档：按客户汇总，带上「为什么这么排」。
+ *
+ * 与「检查排期表」的分工：那张回答「我什么时候去查谁」，给执行人；
+ * 这张回答「这个客户为什么排这么多次」，给管理层和审计。
+ * 一次导出满足两种读者，不必各导一次。
+ */
+const basisSheetRows = (run: SchedulingRun, projects: Project[]): WorkbookRow[] => {
+  const projectById = projectMapFrom(projects);
+  const byProject = new Map<string, Task[]>();
+  for (const task of run.tasks) {
+    byProject.set(task.projectId, [...(byProject.get(task.projectId) ?? []), task]);
+  }
+  const frequencyRules = new Map<string, string[]>();
+  for (const log of run.decisionLogs) {
+    if (log.step !== "frequency") continue;
+    const label = businessRuleLabel(log.ruleHit);
+    const current = frequencyRules.get(log.projectId) ?? [];
+    if (!current.includes(label)) frequencyRules.set(log.projectId, [...current, label]);
+  }
+
+  return [...byProject.entries()]
+    .map(([projectId, tasks]) => {
+      const project = projectById.get(projectId);
+      const live = tasks.filter((task) => task.status !== "exempted");
+      const onsite = live.filter((task) => task.checkType === "onsite");
+      const offsite = live.filter((task) => task.checkType === "offsite");
+      const windows = live
+        .filter((task) => task.scheduledDate)
+        .map((task) => `${checkTypeLabel(task.checkType)} ${task.scheduledDate}`)
+        .join("；");
+      return {
+        客户名称: project?.customerName ?? project?.name ?? tasks[0]?.projectName ?? projectId,
+        融资项目名称: project?.projectName ?? "",
+        客户类型: project ? labelMaps.customerType[project.customerType] : "",
+        行业: project ? labelMaps.industry[project.industry] : "",
+        风险分类: project ? labelMaps.riskGrade[project.riskGrade] : "",
+        "剩余风险敞口（亿元）": project ? Math.round((project.exposureBalance / 100_000_000) * 100) / 100 : "",
+        现场次数: onsite.length,
+        非现场次数: offsite.length,
+        检查依据: (frequencyRules.get(projectId) ?? []).join("；") || "无频次任务",
+        负责人: [...new Set(live.map((task) => task.assigneeName ?? "待安排"))].join("；"),
+        时间安排: windows || "待人工确认",
+        状态: tasks.every((task) => task.status === "exempted")
+          ? "本年不安排"
+          : live.some((task) => task.status === "manual_needed" || task.status === "unplaceable")
+            ? "待人工确认"
+            : "已排入"
+      };
+    })
+    .sort((a, b) => String(a.客户名称).localeCompare(String(b.客户名称), "zh-CN"));
+};
+
+const scheduleFieldRows: WorkbookRow[] = [
+  { 字段: "检查排期表", 说明: "下发给检查人执行。按负责人、再按开始日期排序，回答「我什么时候去查谁」。" },
+  { 字段: "排期依据表", 说明: "报送与存档用。按客户汇总，回答「这个客户为什么排这么多次」。" },
+  { 字段: "客户名称", 说明: "检查以客户为单位（细则第八条）。同一客户的多笔融资合并为一次检查。" },
+  { 字段: "第几次", 说明: "本客户本种检查形式的第几次 / 共几次。例如 1/2 表示上半年这一次。" },
+  { 字段: "状态", 说明: "已排入＝时间人员都已确定；待人工确认＝还需业务确认，不阻断发布；本年不安排＝已人工确认今年不查。" },
+  { 字段: "检查依据", 说明: "命中的业务规则。规则编号与《授信后检查管理实施细则》对应，可回查条文。" },
+  { 字段: "时间安排", 说明: "现场检查按完整工作周执行，已避开法定节假日。" }
+];
+
+/** 排期专用导出：两个工作表，一份给执行、一份给报送。 */
+export const scheduleToWorkbook = (run: SchedulingRun, projects: Project[]): WorkbookSheets => [
+  { name: "检查排期表", rows: scheduleSheetRows(run, projects) },
+  { name: "排期依据表", rows: basisSheetRows(run, projects) },
+  { name: "字段说明", rows: scheduleFieldRows }
 ];
 
 export const runToWorkbook = (run: SchedulingRun, context: WorkbookContext = {}): WorkbookSheets => [

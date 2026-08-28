@@ -443,10 +443,12 @@ const main = async () => {
     "workbook-consistency",
     summaryRows.find((row) => row.项目 === "项目总数")?.内容 === 25 &&
       summaryRows.find((row) => row.项目 === "待人工任务")?.内容 === run.audit.pendingManual &&
-      scheduleRows.some((row) => row.项目编号 === "T08" && row.任务状态 === "待人工确认") &&
-      scheduleRows.some((row) => row.项目编号 === "T17" && row.任务状态 === "待人工确认") &&
+      // 排期表已收敛到业务口径：任务状态/排入状态/待人工处理三列合成「状态」，
+      // 检查次数改称「第几次」（业务口径：本客户这种检查形式的第几次）。
+      scheduleRows.some((row) => row.项目编号 === "T08" && row.状态 === "待人工确认") &&
+      scheduleRows.some((row) => row.项目编号 === "T17" && row.状态 === "待人工确认") &&
       scheduleRows.some((row) => row.项目编号 === "T16" && row.检查形式 === "非现场") &&
-      scheduleRows.some((row) => row.项目编号 === "T25" && row.检查次数 === "2/2") &&
+      scheduleRows.some((row) => row.项目编号 === "T25" && row.第几次 === "2/2") &&
       issueRows.some((row) => row.项目编号 === "T08") &&
       traceRows.some((row) => row.项目编号 === "T16" && String(row.命中规则).includes("外部/协同B中额")) &&
       traceRows.some((row) => row.项目编号 === "T25" && String(row.命中规则).includes("逾期")) &&

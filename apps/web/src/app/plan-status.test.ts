@@ -188,7 +188,9 @@ describe("releaseStatus", () => {
   it("节假日闸门没过也要说清楚——它此前在界面上完全不可见", () => {
     const status = releaseStatus(run({}), planning([gate("projects", true), gate("people", true), gate("rules", true), gate("calendar", false)]));
     expect(status.label).toBe("暂不可生成：节假日安排需维护");
-    expect(status.target?.view).toBe("readiness");
+    // 节假日归到规则维护页——它是排期的基础数据，和检查口径同属「排期依据」
+    expect(status.target?.view).toBe("rulesInput");
+    expect(status.target?.params).toMatchObject({ section: "holidayCalendar" });
   });
 
   it("待人工项不阻断生成正式计划，且明说不阻断", () => {

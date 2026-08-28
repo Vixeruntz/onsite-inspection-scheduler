@@ -1,4 +1,4 @@
-import { energyExemptionWorkbook, runToWorkbook, workbookToBuffer } from "@inspection/scheduler";
+import { energyExemptionWorkbook, runToWorkbook, scheduleToWorkbook, workbookToBuffer } from "@inspection/scheduler";
 import type { Project, SchedulingRun } from "@inspection/domain";
 import { type RouteDefinition } from "../../../../../api/src/routes.js";
 import { authorizeRequest } from "../../request-access.js";
@@ -90,6 +90,24 @@ export const GET = async (request: Request) => {
   const requestedRunId = params.get("runId");
   const run = pickRun(workspace, requestedRunId);
   if (!run) return jsonError("当前页面方案已变化，请刷新后重新导出", 409);
+
+  // 排期专用导出：只有排期本身，用业务语言，不带引擎内部概念。
+  // 完整报告（默认 kind）仍保留发布摘要、审计留痕等页，两者共用同一份排期列定义。
+  if (params.get("kind") === "schedule") {
+    try {
+      const buffer = await workbookToBuffer(scheduleToWorkbook(run, workspace.projects));
+      const filename = `现场检查排期表-${run.planPeriod.year}-${formatTimestamp()}.xlsx`;
+      return new Response(new Uint8Array(buffer), {
+        headers: {
+          "Cache-Control": "no-store",
+          "Content-Type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+          "Content-Disposition": dispositionFor(filename, "inspection-schedule.xlsx")
+        }
+      });
+    } catch {
+      return jsonError("排期表生成失败，请稍后重试", 500);
+    }
+  }
 
   try {
     const buffer = await workbookToBuffer(runToWorkbook(run, { projects: workspace.projects }));

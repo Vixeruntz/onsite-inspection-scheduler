@@ -1,50 +1,24 @@
 "use client";
 
+import { labelMaps, type PlanCycle, type SchedulingRun } from "@inspection/domain";
 import {
-  labelMaps,
-  type IssueBoard,
-  type PlanCycle,
-  type Person,
-  type PlanningYearWorkspace,
-  type Project,
-  type RuleSystemMap,
-  type SchedulingRun,
-  type TagCoverageSummary
-} from "@inspection/domain";
-import {
-  AlertTriangle,
   Archive,
-  ChevronRight,
   ClipboardCheck,
-  Database,
   Download,
   FileSpreadsheet,
-  FlaskConical,
   ListChecks,
-  ListFilter,
   Lock,
   LogOut,
   PanelLeft,
   Route,
   Settings2,
   ShieldCheck,
-  Sparkles,
   Table2,
   UserCog,
   X
 } from "lucide-react";
-import { useEffect, useRef, useState, type FormEvent } from "react";
-import {
-  gateTone,
-  poolLabels,
-  ruleSetBusinessLabel
-} from "./labels";
-import {
-  buildReleaseTodos,
-  projectInfoComplete,
-  releaseStatus,
-  releaseTodoGroups
-} from "./plan-status";
+import { useEffect, useState, type FormEvent } from "react";
+import { releaseStatus } from "./plan-status";
 import {
   routeStateFromLocation,
   viewFromLocation,
@@ -54,20 +28,11 @@ import {
   type RouteState,
   type View
 } from "./routing";
-import {
-  readableApiError
-} from "./rule-drafts";
-import {
-  GateBadge,
-  MetricAction,
-  RuleMapStrip,
-  ViewAction,
-  scrollToSectionElement
-} from "./ui/primitives";
+import { readableApiError } from "./rule-drafts";
+import { ViewAction } from "./ui/primitives";
 import { ArchiveView, ExportView } from "./views/archive-export-views";
 import { TasksView } from "./views/capacity-views";
 import { PeopleInputView } from "./views/people-input-view";
-import { HolidayCalendarPanel } from "./views/holiday-calendar-panel";
 import { ProjectInputView } from "./views/project-input-view";
 import { RulesInputView } from "./views/rules-input-view";
 import { ScheduleView } from "./views/schedule-view";
@@ -79,6 +44,7 @@ import {
   useWorkspaceSummary,
   wait
 } from "./workspace-client";
+import { ReadinessCenter } from "./views/readiness-view";
 
 
 const navIcons: Record<View, React.ComponentType<{ size?: number }>> = {
@@ -96,326 +62,6 @@ const navItems: Array<{ id: View; label: string; icon: React.ComponentType<{ siz
   (id) => ({ id, label: viewLabels[id], icon: navIcons[id] })
 );
 
-function ReleaseTodoPanel({
-  issueBoard,
-  onNavigate
-}: {
-  issueBoard: IssueBoard;
-  onNavigate: (view: View, params?: RouteState) => void;
-}) {
-  const todos = buildReleaseTodos(issueBoard);
-  return (
-    <section className="panel">
-      <div className="section-title">
-        <div>
-          <h2>发布前处理中心</h2>
-          <span>规则阻断、待人工任务和软提示集中处理，点击后直达对象</span>
-        </div>
-        <AlertTriangle size={18} color="#b7791f" />
-      </div>
-      <div className="home-todo-list">
-        {releaseTodoGroups.map((group) => {
-          const items = todos.filter((todo) => todo.group === group.id);
-          if (!items.length) return null;
-          return (
-            <div className="home-todo-group" key={group.id}>
-              <div className="home-todo-group-title">
-                <span>{group.label}</span>
-                <strong>{items.length}</strong>
-              </div>
-              {items.map((todo) => (
-                <div className={`home-blocker ${todo.group}`} key={todo.id}>
-                  <div>
-                    <span>{todo.objectLabel}</span>
-                    <strong>{todo.title}</strong>
-                    <p>{todo.description}</p>
-                    <small>{todo.meta}</small>
-                  </div>
-                  <ViewAction view={todo.target.view} params={todo.target.params} onNavigate={onNavigate}>
-                    {todo.actionLabel}
-                    <ChevronRight size={15} />
-                  </ViewAction>
-                </div>
-              ))}
-            </div>
-          );
-        })}
-        {!todos.length ? <div className="empty compact">发布前待办已清空，可以进入正式发布确认。</div> : null}
-      </div>
-    </section>
-  );
-}
-
-function PreparationSummaryPanel({
-  planning,
-  projects,
-  people,
-  tagCoverage,
-  onNavigate
-}: {
-  planning: PlanningYearWorkspace;
-  projects: Project[];
-  people: Person[];
-  tagCoverage: TagCoverageSummary;
-  onNavigate: (view: View, params?: RouteState) => void;
-}) {
-  const completeCount = projects.filter(projectInfoComplete).length;
-
-  /*
-    卡片按闸门实际条数渲染。原先这里硬编码取 readiness[0][1][2]，
-    而闸门在 A2 时已经加到四道——第四道「节假日安排」于是从界面上彻底消失：
-    它会挡住发布，却没有任何地方显示它挡着，报错还让人去一个不存在的页面。
-
-    节假日的「维护」落在本页下方的节假日小节，不跳走。
-  */
-  const cardMeta: Record<string, { title: string; view?: View; params?: RouteState; facts: string[]; note?: string }> = {
-    projects: {
-      title: "项目",
-      view: "projectInput",
-      facts: [`${planning.projectBatch.dataRows} 条`, `${tagCoverage.projectTagCoverageRate}% 标签`, planning.activeSnapshotId ? "已冻结" : "待冻结"]
-    },
-    people: {
-      title: "人员",
-      view: "peopleInput",
-      facts: [`${planning.rosterVersion.activePeople}/${planning.rosterVersion.totalPeople} 人`, `${tagCoverage.personRelationshipCoverageRate}% 关系`, poolLabels[planning.rosterVersion.poolMode]]
-    },
-    rules: {
-      title: "规则",
-      view: "rulesInput",
-      facts: [`${planning.ruleReport.coverageRate}% 覆盖`, `${planning.ruleReport.ruleGap} 待补`, ruleSetBusinessLabel(planning.ruleReport.rulesetVersion)]
-    },
-    calendar: {
-      title: "节假日",
-      // 落在本页自己的节假日小节，不跳走——它就是这一页的一部分。
-      view: "readiness",
-      params: { section: "holidayCalendar" } as RouteState,
-      facts: [`${planning.year} 年`]
-    }
-  };
-  const cards = planning.readiness.map((gate) => ({ gate, ...(cardMeta[gate.key] ?? { title: gate.label, facts: [] }) }));
-
-  return (
-    <section className="panel prep-summary">
-      <div className="section-title">
-        <div>
-          <h2>准备状态</h2>
-          <span>项目 {completeCount}/{projects.length} · 人员 {planning.rosterVersion.activePeople} · 规则 {planning.ruleReport.ruleGap} 待补</span>
-        </div>
-        <Database size={18} color="#0f7578" />
-      </div>
-      <div className="prep-card-grid">
-        {cards.map((card) => (
-          <div className={`prep-card ${gateTone[card.gate.status]}`} key={card.title}>
-            <div>
-              <strong>{card.title}</strong>
-              <GateBadge gate={card.gate} />
-            </div>
-            <div className="classification-list">
-              {card.facts.map((fact) => <span key={fact}>{fact}</span>)}
-            </div>
-            {card.view ? (
-              <ViewAction view={card.view} params={card.params} onNavigate={onNavigate} className="button compact-button">
-                维护
-                <ChevronRight size={14} />
-              </ViewAction>
-            ) : (
-              <span className="prep-card-note">{card.note}</span>
-            )}
-          </div>
-        ))}
-      </div>
-    </section>
-  );
-}
-
-function ReadinessCenter({
-  planning,
-  run,
-  projects,
-  people,
-  issueBoard,
-  systemMap,
-  tagCoverage,
-  routeState,
-  generationBusy,
-  onGenerateOfficial,
-  onNavigate,
-  request
-}: {
-  planning: PlanningYearWorkspace;
-  run: SchedulingRun;
-  projects: Project[];
-  people: Person[];
-  issueBoard: IssueBoard;
-  systemMap: RuleSystemMap;
-  tagCoverage: TagCoverageSummary;
-  routeState: RouteState;
-  generationBusy: boolean;
-  onGenerateOfficial: (planCycle: PlanCycle) => void;
-  onNavigate: (view: View, params?: RouteState) => void;
-  request: <T = unknown>(path: string, options?: RequestInit) => Promise<T>;
-}) {
-  const passedCount = planning.readiness.filter((gate) => gate.passed).length;
-  const officialStatus = releaseStatus(run, planning);
-  const firstTodo = buildReleaseTodos(issueBoard)[0];
-  const canGenerateOfficialRun = planning.canGenerateOfficial && run.audit.publishable;
-  const canGeneratePlan = (planCycle: PlanCycle) => planCycle === "annual" ? canGenerateOfficialRun : planning.canGenerateSandbox;
-  const prepSummaryRef = useRef<HTMLDivElement | null>(null);
-  const holidayRef = useRef<HTMLDivElement | null>(null);
-  const navigatePrepSummary = () => {
-    if (typeof window !== "undefined") {
-      window.history.pushState(null, "", viewHref("readiness", { section: "prepSummary" }));
-    }
-    scrollToSectionElement(prepSummaryRef.current);
-  };
-  useEffect(() => {
-    if (routeState.section === "prepSummary") scrollToSectionElement(prepSummaryRef.current);
-    if (routeState.section === "holidayCalendar") scrollToSectionElement(holidayRef.current);
-  }, [routeState.section]);
-  return (
-    <div className="readiness-layout">
-      <section className="readiness-hero publish-hero">
-        <div>
-          <h2>{officialStatus.label}</h2>
-          <p>{planning.periodLabel} · 先清阻断项才能发布；待人工项可在发布前后逐条确认，不挡发布。</p>
-          {/*
-            这四个数字曾经并排、同样式，其中只有「待人工」不阻断发布。
-            实测下来业务会把它当成阻断原因：看到「待人工 17」和「暂不可发布」，
-            自然认为处理完就能发，处理完却发现按钮纹丝不动。
-            所以按「挡不挡得住发布」分两组，并把这件事直接写在标题上。
-          */}
-          <div className="publish-metric-groups">
-            <div className="publish-metric-group">
-              <span className="publish-metric-group-label">阻断发布</span>
-              <div className="publish-metrics">
-                {/*
-                  这里曾经只有一个「规则阻断」，取自 audit.ruleGap——而它把
-                  RULE_GAP（真·口径没量化）和 P*（项目数据缺口）算在一起，
-                  链接却统一指向规则维护页。于是 T14 缺「集团旗下存量客户数」
-                  这种数据缺口，会显示成「规则阻断」并把人带到规则页，那里无事可做。
-                  改用 IssueBoard 的分类：它本来就把两者分开，落点也各自正确。
-                */}
-                <MetricAction href={viewHref("rulesInput", { section: "ruleIssues" })} label="待补检查口径" onClick={(event) => { event.preventDefault(); onNavigate("rulesInput", { section: "ruleIssues" }); }} tone={issueBoard.summary.rule_gap ? "bad" : "good"} value={issueBoard.summary.rule_gap} />
-                <MetricAction href={viewHref("projectInput", { section: "projectTable" })} label="待补客户数据" onClick={(event) => { event.preventDefault(); onNavigate("projectInput", { section: "projectTable" }); }} tone={issueBoard.summary.project_data_gap ? "bad" : "good"} value={issueBoard.summary.project_data_gap} />
-                <MetricAction href={viewHref("schedule", { filter: "issues", section: "scheduleMatrix" })} label="时间冲突" onClick={(event) => { event.preventDefault(); onNavigate("schedule", { filter: "issues", section: "scheduleMatrix" }); }} tone={run.audit.hardConflicts ? "bad" : "good"} value={run.audit.hardConflicts} />
-                {/* 分母取闸门实际条数。原先写死 3，而闸门早已是 4 道，
-                    3/4 通过时会显示成绿色的「3/3」——正是这个假绿灯把人引向了错误的方向。 */}
-                <MetricAction href={viewHref("readiness", { section: "prepSummary" })} label="准备项" onClick={(event) => { event.preventDefault(); navigatePrepSummary(); }} tone={passedCount === planning.readiness.length ? "good" : "warn"} value={`${passedCount}/${planning.readiness.length}`} />
-              </div>
-            </div>
-            <div className="publish-metric-group">
-              <span className="publish-metric-group-label">不阻断发布</span>
-              <div className="publish-metrics">
-                <MetricAction href={viewHref("schedule", { filter: "manual", section: "manualQueue" })} label="待人工" title="需要业务人员逐条确认，但不影响正式发布" onClick={(event) => { event.preventDefault(); onNavigate("schedule", { filter: "manual", section: "manualQueue" }); }} tone={run.audit.pendingManual ? "warn" : "good"} value={run.audit.pendingManual} />
-              </div>
-            </div>
-          </div>
-        </div>
-        <div className="hero-actions">
-          <div className="generation-entry-list">
-            {(Object.keys(planCycleUi) as PlanCycle[]).map((planCycle) => (
-              <button
-                className={`button ${planCycle === "annual" ? "primary" : ""} generate-cta`}
-                disabled={!canGeneratePlan(planCycle) || generationBusy}
-                key={planCycle}
-                onClick={() => onGenerateOfficial(planCycle)}
-                title={planCycleUi[planCycle].helper}
-                type="button"
-              >
-                <Sparkles size={15} />
-                {generationBusy ? "正在生成..." : planCycleUi[planCycle].button}
-              </button>
-            ))}
-          </div>
-          {firstTodo ? (
-            <ViewAction view={firstTodo.target.view} params={firstTodo.target.params} onNavigate={onNavigate}>
-              <AlertTriangle size={15} />
-              处理首个待办
-            </ViewAction>
-          ) : null}
-          {planning.canGenerateSandbox ? (
-            <ViewAction view="schedule" onNavigate={onNavigate}>
-              <FlaskConical size={15} />
-              查看排期
-            </ViewAction>
-          ) : (
-            <button className="button" disabled type="button">
-              <FlaskConical size={15} />
-              查看排期
-            </button>
-          )}
-          {/* 不可发布时，按钮本身就是去处理的入口——原先它只是个禁用的死按钮，
-              说了「准备闸门未通过」却不说是哪一道、也去不了任何地方。 */}
-          {officialStatus.target ? (
-            <ViewAction
-              view={officialStatus.target.view}
-              params={officialStatus.target.params}
-              onNavigate={onNavigate}
-              className={`button ${officialStatus.className}`}
-              title={officialStatus.detail}
-            >
-              <ShieldCheck size={15} />
-              {officialStatus.label}
-            </ViewAction>
-          ) : (
-            <span className={`release-state ${officialStatus.className}`} title={officialStatus.detail}>
-              <ShieldCheck size={15} />
-              {officialStatus.label}
-            </span>
-          )}
-        </div>
-      </section>
-
-      <ReleaseTodoPanel issueBoard={issueBoard} onNavigate={onNavigate} />
-      <div ref={prepSummaryRef}>
-        <PreparationSummaryPanel planning={planning} projects={projects} people={people} tagCoverage={tagCoverage} onNavigate={onNavigate} />
-      </div>
-      {/* 节假日紧跟准备状态：它就是第四道准备闸门，而在此之前它在界面上没有任何位置。 */}
-      <div ref={holidayRef}>
-        <HolidayCalendarPanel planningYear={planning.year} request={request} />
-      </div>
-
-      <details className="context-panel">
-        <summary>查看标签归一、规则地图和准备流程</summary>
-        <div className="context-grid">
-          <section className="inset-panel">
-            <div className="section-title">
-              <div>
-                <h2>标签归一</h2>
-                <span>输入质量</span>
-              </div>
-              <ListFilter size={18} color="#0f7578" />
-            </div>
-            <div className="audit-grid compact-grid padded">
-              <div className="metric good"><div className="metric-label">项目标签</div><div className="metric-value">{tagCoverage.projectTagCoverageRate}%</div></div>
-              <div className={tagCoverage.personRelationshipCoverageRate < 60 ? "metric warn" : "metric good"}><div className="metric-label">人员关系</div><div className="metric-value">{tagCoverage.personRelationshipCoverageRate}%</div></div>
-              <div className={tagCoverage.missingFields.some((item) => item.severity === "block") ? "metric bad" : "metric good"}><div className="metric-label">缺口</div><div className="metric-value">{tagCoverage.missingFields.length}</div></div>
-              <div className="metric"><div className="metric-label">配对</div><div className="metric-value">{tagCoverage.relationPairs.length}</div></div>
-            </div>
-          </section>
-          <section className="inset-panel">
-            <div className="section-title">
-              <div>
-                <h2>准备流程</h2>
-                <span>输入维护到正式发布</span>
-              </div>
-              <Database size={18} color="#0f7578" />
-            </div>
-            <div className="workflow-strip compact">
-              {["项目", "差异", "人员", "规则", "排期"].map((step, index) => (
-                <div className={`flow-step ${index < passedCount ? "done" : index === passedCount ? "active" : ""}`} key={step}>
-                  <span>{index + 1}</span>
-                  {step}
-                </div>
-              ))}
-            </div>
-          </section>
-        </div>
-        <RuleMapStrip systemMap={systemMap} compact />
-      </details>
-    </div>
-  );
-}
 
 function GenerationProgressOverlay({
   state,
@@ -617,7 +263,7 @@ function LoadingShell() {
 }
 
 export default function Home() {
-  const { data, loading, needsPassword, message, request, refresh, logout, operator, updateOperator } = useWorkspaceSummary();
+  const { data, loading, pending, needsPassword, message, request, refresh, logout, operator, updateOperator } = useWorkspaceSummary();
   const [view, setView] = useState<View>("readiness");
   const [sessionUnlocked, setSessionUnlocked] = useState(false);
   const [routeState, setRouteState] = useState<RouteState>({});
@@ -747,6 +393,10 @@ export default function Home() {
           <div className="top-title">
             <h1>{meta.title}</h1>
             <p>{meta.subtitle}｜{loading ? "正在加载" : message}</p>
+            {/* 在途指示放顶栏：顶栏是 sticky 的，无论用户滚到哪都看得见。
+                此前每次写操作都会 await refresh() 重拉整个工作区（线上 2.3–4.2 秒），
+                而界面上没有任何迹象——用户以为按钮没反应，就再点一次。 */}
+            {pending > 0 ? <span className="pending-indicator" role="status">保存中…</span> : null}
           </div>
           <div className="toolbar">
             <label className="operator-field">

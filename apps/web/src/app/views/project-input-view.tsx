@@ -739,6 +739,11 @@ export function ProjectInputView({
             {missingFieldProjects.length ? (
               <span className="muted small">先补齐 {missingFieldProjects.length} 个项目的必填字段才能冻结</span>
             ) : null}
+            {/* 提示必须紧贴按钮。此前它渲染在面板最底部，中间隔着指标网格和能源卡片，
+                点完之后提示出现在屏幕外——用户看到的就是「点了没反应」。 */}
+            {projectActionMessage ? (
+              <span className={`inline-result ${projectActionMessage.includes("失败") ? "error" : "success"}`}>{projectActionMessage}</span>
+            ) : null}
           </div>
         </div>
         <div className="project-overview-body">
@@ -820,7 +825,6 @@ export function ProjectInputView({
             </div>
           ) : null}
           {importMessage ? <p className="helper-text">{importMessage}</p> : null}
-          {projectActionMessage ? <div className={`action-message ${projectActionMessage.includes("失败") ? "error" : "warn"}`}>{projectActionMessage}</div> : null}
           {bulkDeleteMessage ? <p className="helper-text">{bulkDeleteMessage}</p> : null}
         </div>
       </section>
